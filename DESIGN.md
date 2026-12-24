@@ -13,7 +13,7 @@ The user wants a Pac-Man game that plays like the real one, with modern graphics
 - The default game is the classic one-player game. The two-player mode is an option.
 - Both players use one keyboard. Player 1 uses W A S D. Player 2 uses the arrow keys.
 - In two-player mode there is exactly one Pac-Man and one ghost. The game assigns the two roles at random.
-- The look follows the approved mockup: blue neon walls on a dark floor, warm dots, a pixel font, lives and fruit at the bottom.
+- The look follows the approved mockup: blue neon walls on a dark floor, warm dots, a pixel font, lives and fruit at the bottom. The picture is `mockup.png` in this folder.
 - The four ghosts are flaming monkeys.
 - Pac-Man is a cow made of vines.
 - A music switch is called "Mario Kart". With the switch on, the game plays the Mario Kart music from Spotify. The user has a Spotify Premium account.
@@ -31,6 +31,9 @@ These are my calls. The user can change each one.
 - There are four difficulty levels, as in Line Tag: Easy, Medium, Hard and Pro. They set the monkey speed.
 - The game has short sound effects, made with tones. A separate switch turns them on and off.
 - Duel rules: the monkey wins after it catches the cow three times. The cow wins after it eats all the dots.
+- Duel movement: the monkey moves from tile centre to tile centre, like the cow. A person may turn it round at any time. It cannot enter the ghost house or pass the door.
+- Duel pellets: a power pellet frightens the monkey for a short time. A frightened monkey is slow. The cow can eat it for 200 points. It then returns to the house as eyes and comes back after two seconds.
+- Duel speed: the difficulty applies. The monkey moves at 0.95, 1.06, 1.12 and 1.2 times the cow speed on Easy, Medium, Hard and Pro.
 
 ## Goals
 
@@ -49,10 +52,10 @@ These are my calls. The user can change each one.
 
 ## Constraints
 
-- One file, `pacman.html`. It loads nothing else, except the Spotify player when the music switch is on.
+- One file, `pacman.html`. It loads nothing else, except the Spotify player when the music switch is on. The HUD font is drawn by the game itself, pixel by pixel, so the file holds no font.
 - The canvas is 720 x 900 units. A tile is 24 units. The maze is 28 x 31 tiles.
 - No browser runs on the build machine. The tests run in Node with a fake page. A small tool draws pictures.
-- Git: commit early and often, and push after each step.
+- Git: commit early and often, and push after each step. The repository is https://github.com/nikwutz/pacman and this machine can push to it.
 
 ## Approaches considered
 

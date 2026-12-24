@@ -204,6 +204,7 @@ test('every corridor tile is reachable from the start', () => {
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const nc = c + dx, nr = r + dy;
       const key = nc + ',' + nr;
+      if (nc < 0 || nc >= 28 || nr < 0 || nr >= 31) continue; // the tunnel outside the map is not counted
       if (seen.has(key) || !hooks.canWalk(nc, nr)) continue;
       seen.add(key);
       queue.push([nc, nr]);
