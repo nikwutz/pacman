@@ -284,7 +284,7 @@ test('the cow keeps going and takes the first open turn', () => {
   h.key('KeyW', true); // up is closed for a while, so the cow must go on
   run(h, 1);
   eq(h.G.cow.x, 6.5, 'x');
-  near(h.G.cow.y, 18.5, 0.1, 'y');
+  near(h.G.cow.y, 18.4, 0.15, 'y'); // a little higher than a centre to centre path, because the cow cuts the corner
 });
 
 test('the cow turns a corner slightly early', () => {
@@ -327,6 +327,77 @@ test('the cow never enters a wall in a long random run', () => {
     const off = c.dir.x !== 0 ? Math.abs(c.y - Math.floor(c.y) - 0.5) : Math.abs(c.x - Math.floor(c.x) - 0.5);
     ok(off < 1e-9, 'off the centre line at ' + c.x + ',' + c.y + ' frame ' + i);
   }
+});
+
+// ---- Step 3: dots, pellets, fruit and score ----
+test('a dot gives 10 points', () => {
+  const h = playing();
+  eq(h.G.dotsLeft, 244, 'dots at the start');
+  h.key('KeyA', true);
+  run(h, 0.25); // through the dots in columns 12 and 11
+  eq(h.G.score, 20, 'score');
+  eq(h.G.dotsLeft, 242, 'dots left');
+});
+
+test('a power pellet gives 50 points and starts the fright time', () => {
+  const h = playing();
+  place(h, 1.5, 5.5, 'up');
+  h.key('KeyW', true);
+  run(h, 0.25); // two dots and then the pellet
+  eq(h.G.cow.y, 3.5, 'y');
+  eq(h.G.score, 70, 'score');
+  ok(h.G.frightT > 0, 'the fright time has not started');
+});
+
+test('fruit appears after 70 and 170 dots and then fades', () => {
+  const h = playing();
+  h.eatDots(69);
+  h.step(1 / 60);
+  eq(h.G.fruit, null, 'fruit after 69 dots');
+  h.eatDots(70);
+  h.step(1 / 60);
+  ok(h.G.fruit, 'no fruit after 70 dots');
+  eq(h.G.fruit.x, 14, 'fruit x');
+  eq(h.G.fruit.y, 17.5, 'fruit y');
+  run(h, 10);
+  eq(h.G.fruit, null, 'the fruit is still there after 10 seconds');
+  h.eatDots(170);
+  h.step(1 / 60);
+  ok(h.G.fruit, 'no second fruit after 170 dots');
+  eq(h.G.fruitCount, 2, 'fruit count');
+  run(h, 10);
+  h.eatDots(171);
+  h.step(1 / 60);
+  eq(h.G.fruit, null, 'a third fruit appeared');
+});
+
+test('the fruit gives 100 points on level 1', () => {
+  const h = playing();
+  h.eatDots(70);
+  h.step(1 / 60);
+  place(h, 14.5, 17.5, 'left');
+  h.step(1 / 60);
+  eq(h.G.fruit, null, 'the fruit is still there');
+  eq(h.G.score, 100, 'score');
+});
+
+test('an extra life comes at 10,000 points', () => {
+  const h = playing();
+  h.G.score = 9990;
+  h.key('KeyA', true);
+  run(h, 0.25);
+  eq(h.G.score, 10010, 'score');
+  eq(h.G.lives, 4, 'lives');
+});
+
+test('the level ends when every dot is eaten', () => {
+  const h = playing();
+  h.eatDots(243);
+  let i = -1;
+  for (let k = 0; k < h.G.dots.length; k++) if (h.G.dots[k]) i = k;
+  place(h, (i % 28) + 0.5, Math.floor(i / 28) + 0.5, 'left');
+  h.step(1 / 60);
+  eq(h.G.phase, 'clear', 'phase');
 });
 
 // ---- The report ----

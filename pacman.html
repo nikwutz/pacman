@@ -339,6 +339,10 @@ function makeRng(seed) {
 // ---- The game state ----
 const READY_TIME = 2.4;
 const COW_START = { x: 13.5, y: 23.5 };
+const FRUIT_POINTS = [100, 300, 500, 700, 1000, 2000, 3000, 5000];
+const FRUIT_TIME = 9.5;
+const FRUIT_SPOT = { x: 14, y: 17.5 };
+const EXTRA_LIFE = 10000;
 const G = {
   mode: 'solo',
   phase: 'title',
@@ -353,7 +357,13 @@ const G = {
   cow: null,
   monkeys: [],
   dots: null,
-  dotsLeft: 0
+  dotsLeft: 0,
+  dotsEaten: 0,
+  fruit: null,
+  fruitCount: 0,
+  frightT: 0,
+  frightChain: 0,
+  events: []
 };
 
 function setPhase(p) { G.phase = p; G.phaseT = 0; }
@@ -368,12 +378,14 @@ function newGame(mode, seed) {
   G.time = 0;
   G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false };
   G.monkeys = [];
+  G.events = [];
+  resetDots();
   setPhase('ready');
 }
 
 // ---- Movement from tile centre to tile centre ----
 const EPS = 1e-9;
-const EARLY_TURN = 0.22; // of a tile
+const EARLY_TURN = 0.15; // of a tile
 function atCentre(e) {
   return Math.abs(e.x - (Math.floor(e.x) + 0.5)) < EPS && Math.abs(e.y - (Math.floor(e.y) + 0.5)) < EPS;
 }
@@ -457,6 +469,10 @@ function tick(h) {
     if (G.phaseT >= READY_TIME) setPhase('play');
   } else if (G.phase === 'play') {
     updateCow(h);
+    eatAt();
+    updateFruit(h);
+    if (G.frightT > 0) G.frightT = Math.max(0, G.frightT - h);
+    if (G.dotsLeft === 0) setPhase('clear');
   }
 }
 function step(dt) {
@@ -472,8 +488,82 @@ function step(dt) {
 // ---- For the test tool ----
 globalThis.__hooks = {
   MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
-  G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play')
+  G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots
 };
+
+// ---- Dots, power pellets, fruit and score ----
+function resetDots() {
+  G.dots = new Uint8Array(COLS * ROWS); // 0 nothing, 1 dot, 2 power pellet
+  G.dotsLeft = 0;
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    const ch = MAP[r][c];
+    if (ch === '.' || ch === 'o') { G.dots[r * COLS + c] = ch === 'o' ? 2 : 1; G.dotsLeft++; }
+  }
+  G.dotsEaten = 0;
+  G.fruit = null;
+  G.fruitCount = 0;
+  G.frightT = 0;
+  G.frightChain = 0;
+}
+function emit(name) {
+  G.events.push(name);
+  if (G.events.length > 32) G.events.shift();
+}
+function frightTime() { return Math.max(1.5, 7 - (G.level - 1)); }
+function addScore(n) {
+  const before = G.score;
+  G.score += n;
+  if (Math.floor(before / EXTRA_LIFE) < Math.floor(G.score / EXTRA_LIFE)) { G.lives++; emit('extra'); }
+}
+function eatAt() {
+  const cow = G.cow;
+  const c = Math.floor(cow.x), r = Math.floor(cow.y);
+  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
+  const i = r * COLS + c;
+  const d = G.dots[i];
+  if (!d) return;
+  G.dots[i] = 0;
+  G.dotsLeft--;
+  G.dotsEaten++;
+  if (d === 2) {
+    addScore(50);
+    G.frightT = frightTime();
+    G.frightChain = 0;
+    emit('pellet');
+  } else {
+    addScore(10);
+    emit('dot');
+  }
+  checkFruit();
+}
+function checkFruit() {
+  if ((G.dotsEaten === 70 || G.dotsEaten === 170) && G.fruitCount < 2) {
+    G.fruitCount++;
+    G.fruit = { x: FRUIT_SPOT.x, y: FRUIT_SPOT.y, t: FRUIT_TIME };
+    emit('fruitAppear');
+  }
+}
+function updateFruit(h) {
+  const f = G.fruit;
+  if (!f) return;
+  f.t -= h;
+  if (f.t <= 0) { G.fruit = null; return; }
+  if (Math.hypot(G.cow.x - f.x, G.cow.y - f.y) < 0.6) {
+    addScore(FRUIT_POINTS[Math.min(G.level, FRUIT_POINTS.length) - 1]);
+    G.fruit = null;
+    emit('fruit');
+  }
+}
+function eatDots(n) { // for the tests: marks the first n dots as eaten
+  for (let i = 0; i < G.dots.length && n > 0; i++) {
+    if (!G.dots[i]) continue;
+    G.dots[i] = 0;
+    G.dotsLeft--;
+    G.dotsEaten++;
+    n--;
+  }
+  if (n === 0) checkFruit();
+}
 
 //@@NEXT@@
 </script>
