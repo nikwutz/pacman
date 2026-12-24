@@ -537,7 +537,8 @@ function eatAt() {
   checkFruit();
 }
 function checkFruit() {
-  if ((G.dotsEaten === 70 || G.dotsEaten === 170) && G.fruitCount < 2) {
+  const want = G.dotsEaten >= 170 ? 2 : G.dotsEaten >= 70 ? 1 : 0;
+  while (G.fruitCount < want) {
     G.fruitCount++;
     G.fruit = { x: FRUIT_SPOT.x, y: FRUIT_SPOT.y, t: FRUIT_TIME };
     emit('fruitAppear');
@@ -554,15 +555,14 @@ function updateFruit(h) {
     emit('fruit');
   }
 }
-function eatDots(n) { // for the tests: marks the first n dots as eaten
-  for (let i = 0; i < G.dots.length && n > 0; i++) {
+function eatDots(n) { // for the tests: eats dots until the count of eaten dots is n
+  for (let i = 0; i < G.dots.length && G.dotsEaten < n; i++) {
     if (!G.dots[i]) continue;
     G.dots[i] = 0;
     G.dotsLeft--;
     G.dotsEaten++;
-    n--;
   }
-  if (n === 0) checkFruit();
+  checkFruit();
 }
 
 //@@NEXT@@
