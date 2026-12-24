@@ -315,8 +315,165 @@ function traceLoops() {
   return loops;
 }
 
+// ---- Directions ----
+const DIRS = {
+  up: { x: 0, y: -1, name: 'up' },
+  down: { x: 0, y: 1, name: 'down' },
+  left: { x: -1, y: 0, name: 'left' },
+  right: { x: 1, y: 0, name: 'right' }
+};
+function sameDir(a, b) { return !!a && !!b && a.x === b.x && a.y === b.y; }
+
+// ---- Random numbers that can be repeated in a test ----
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---- The game state ----
+const READY_TIME = 2.4;
+const COW_START = { x: 13.5, y: 23.5 };
+const G = {
+  mode: 'solo',
+  phase: 'title',
+  phaseT: 0,
+  time: 0,
+  level: 1,
+  score: 0,
+  high: 0,
+  lives: 3,
+  paused: false,
+  rng: Math.random,
+  cow: null,
+  monkeys: [],
+  dots: null,
+  dotsLeft: 0
+};
+
+function setPhase(p) { G.phase = p; G.phaseT = 0; }
+
+function newGame(mode, seed) {
+  G.mode = mode === 'duel' ? 'duel' : 'solo';
+  G.rng = makeRng(seed === undefined ? (Math.random() * 4294967296) >>> 0 : seed);
+  G.level = 1;
+  G.score = 0;
+  G.lives = 3;
+  G.paused = false;
+  G.time = 0;
+  G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false };
+  G.monkeys = [];
+  setPhase('ready');
+}
+
+// ---- Movement from tile centre to tile centre ----
+const EPS = 1e-9;
+const EARLY_TURN = 0.22; // of a tile
+function atCentre(e) {
+  return Math.abs(e.x - (Math.floor(e.x) + 0.5)) < EPS && Math.abs(e.y - (Math.floor(e.y) + 0.5)) < EPS;
+}
+// The next tile centre ahead of v when d is -1, 0 or 1
+function nextCentre(v, d) {
+  if (d > 0) return Math.floor(v - 0.5 + EPS) + 1.5;
+  if (d < 0) return Math.ceil(v + 0.5 - EPS) - 1.5;
+  return v;
+}
+function wrapTunnel(e) {
+  if (e.x < -1) e.x += COLS + 2;
+  else if (e.x > COLS + 1) e.x -= COLS + 2;
+}
+// Moves e by dist along e.dir. choose(e, tx, ty) is asked at every tile centre and returns the next direction, or null to stop.
+function advance(e, dist, choose) {
+  let left = dist;
+  for (let guard = 0; guard < 8 && left > EPS; guard++) {
+    if (atCentre(e)) {
+      const nd = choose(e, Math.floor(e.x), Math.floor(e.y));
+      if (!nd) { e.blocked = true; return; }
+      e.blocked = false;
+      e.dir = nd;
+    }
+    const nx = nextCentre(e.x, e.dir.x), ny = nextCentre(e.y, e.dir.y);
+    const gap = Math.abs(nx - e.x) + Math.abs(ny - e.y);
+    const step = Math.min(left, gap);
+    e.x += e.dir.x * step;
+    e.y += e.dir.y * step;
+    left -= step;
+    if (step >= gap - EPS) { e.x = nx; e.y = ny; }
+    wrapTunnel(e);
+  }
+  if (atCentre(e)) {
+    const nd = choose(e, Math.floor(e.x), Math.floor(e.y));
+    if (nd) { e.blocked = false; e.dir = nd; } else e.blocked = true;
+  }
+}
+
+// ---- The cow ----
+function cowSpeed() { return 8; } // tiles per second
+function cowChoose(e, tx, ty) {
+  const w = e.want;
+  if (w && canWalk(tx + w.x, ty + w.y)) return w;
+  if (canWalk(tx + e.dir.x, ty + e.dir.y)) return e.dir;
+  return null;
+}
+function updateCow(h) {
+  const cow = G.cow;
+  const w = cow.want;
+  if (w && !sameDir(w, cow.dir)) {
+    if (sameDir(w, { x: -cow.dir.x, y: -cow.dir.y })) {
+      cow.dir = w; // turn round at once
+    } else {
+      // a corner: turn a little early, so the keys feel quick
+      const cx = nextCentre(cow.x, cow.dir.x), cy = nextCentre(cow.y, cow.dir.y);
+      const gap = Math.abs(cx - cow.x) + Math.abs(cy - cow.y);
+      if (gap <= EARLY_TURN && canWalk(Math.floor(cx) + w.x, Math.floor(cy) + w.y)) {
+        cow.x = cx; cow.y = cy; cow.dir = w;
+      }
+    }
+  }
+  advance(cow, cowSpeed() * h, cowChoose);
+}
+
+// ---- Keys ----
+const KEY_DIR = {
+  KeyW: 'up', KeyA: 'left', KeyS: 'down', KeyD: 'right',
+  ArrowUp: 'up', ArrowLeft: 'left', ArrowDown: 'down', ArrowRight: 'right'
+};
+function onKey(code, down) {
+  const name = KEY_DIR[code];
+  if (!name || !down || !G.cow) return;
+  G.cow.want = DIRS[name];
+}
+
+// ---- One frame ----
+function tick(h) {
+  G.time += h;
+  G.phaseT += h;
+  if (G.phase === 'ready') {
+    if (G.phaseT >= READY_TIME) setPhase('play');
+  } else if (G.phase === 'play') {
+    updateCow(h);
+  }
+}
+function step(dt) {
+  if (G.paused) return;
+  let left = Math.min(dt, 0.1);
+  while (left > EPS) {
+    const h = Math.min(left, 1 / 120);
+    tick(h);
+    left -= h;
+  }
+}
+
 // ---- For the test tool ----
-globalThis.__hooks = { MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops };
+globalThis.__hooks = {
+  MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
+  G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play')
+};
 
 //@@NEXT@@
 </script>

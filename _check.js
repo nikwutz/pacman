@@ -232,6 +232,103 @@ test('the wall outline is drawn without a broken loop', () => {
   for (const loop of loops) ok(loop.length >= 4, 'a wall loop has ' + loop.length + ' points');
 });
 
+// ---- Step 2: the cow moves ----
+function lcg(seed) { let s = seed >>> 0; return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; }; }
+function playing(seed = 7) {
+  const h = fresh().hooks;
+  h.newGame('solo', seed);
+  h.startNow();
+  h.G.monkeys = []; // this step looks at the cow alone
+  return h;
+}
+function run(h, seconds) { const n = Math.round(seconds * 60); for (let i = 0; i < n; i++) h.step(1 / 60); }
+function place(h, x, y, dir) { const c = h.G.cow; c.x = x; c.y = y; c.dir = h.DIRS[dir]; c.want = null; }
+
+test('the cow starts in the middle of row 23', () => {
+  const h = playing();
+  eq(h.G.cow.x, 13.5, 'x');
+  eq(h.G.cow.y, 23.5, 'y');
+});
+
+test('the cow moves left when the left key is down', () => {
+  const h = playing();
+  h.key('ArrowLeft', true);
+  run(h, 0.5);
+  near(h.G.cow.x, 9.5, 0.05, 'x');
+  eq(h.G.cow.y, 23.5, 'y');
+});
+
+test('the cow stops in front of a wall', () => {
+  const h = playing();
+  h.key('KeyA', true);
+  run(h, 3);
+  eq(h.G.cow.x, 6.5, 'x');
+  eq(h.G.cow.y, 23.5, 'y');
+});
+
+test('the cow turns up at a corner', () => {
+  const h = playing();
+  h.key('KeyA', true);
+  run(h, 3);
+  h.key('KeyA', false);
+  h.key('KeyW', true);
+  run(h, 0.5);
+  eq(h.G.cow.x, 6.5, 'x');
+  near(h.G.cow.y, 19.5, 0.05, 'y');
+});
+
+test('the cow keeps going and takes the first open turn', () => {
+  const h = playing();
+  h.key('KeyA', true);
+  run(h, 0.5);
+  h.key('KeyW', true); // up is closed for a while, so the cow must go on
+  run(h, 1);
+  eq(h.G.cow.x, 6.5, 'x');
+  near(h.G.cow.y, 18.5, 0.1, 'y');
+});
+
+test('the cow turns a corner slightly early', () => {
+  const h = playing();
+  place(h, 6.6, 23.5, 'left');
+  h.key('KeyW', true);
+  h.step(1 / 60);
+  eq(h.G.cow.x, 6.5, 'x');
+  ok(h.G.cow.y < 23.5, 'the cow has not turned up yet');
+});
+
+test('the cow turns round at once', () => {
+  const h = playing();
+  h.key('ArrowRight', true);
+  run(h, 0.25);
+  const x1 = h.G.cow.x;
+  h.key('ArrowLeft', true);
+  h.step(1 / 60);
+  ok(h.G.cow.x < x1, 'the cow is still moving right');
+});
+
+test('the cow wraps in the tunnel', () => {
+  const h = playing();
+  place(h, 1.5, 14.5, 'left');
+  h.key('ArrowLeft', true);
+  run(h, 0.4);
+  ok(h.G.cow.x > 27, 'x is ' + h.G.cow.x);
+});
+
+test('the cow never enters a wall in a long random run', () => {
+  const h = playing(11);
+  const r = lcg(99);
+  const names = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
+  for (let i = 0; i < 3600; i++) {
+    if (i % 18 === 0) h.key(names[Math.floor(r() * 4)], true);
+    h.step(1 / 60);
+    const c = h.G.cow;
+    ok(Number.isFinite(c.x) && Number.isFinite(c.y), 'the position is not a number at frame ' + i);
+    ok(h.canWalk(Math.floor(c.x), Math.floor(c.y)), 'in a wall at ' + c.x + ',' + c.y + ' frame ' + i);
+    const off = c.dir.x !== 0 ? Math.abs(c.y - Math.floor(c.y) - 0.5) : Math.abs(c.x - Math.floor(c.x) - 0.5);
+    ok(off < 1e-9, 'off the centre line at ' + c.x + ',' + c.y + ' frame ' + i);
+  }
+});
+
 // ---- The report ----
 const filter = process.argv[2];
 let failed = 0;
