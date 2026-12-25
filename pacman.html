@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vine Cow and the Flaming Monkeys</title>
+<title>Vine Cow and the Red Monkeys</title>
 <style>
   :root {
     --floor: #04050d;
@@ -549,8 +549,9 @@ loadHigh();
 globalThis.__hooks = {
   MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
   G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots, eatPellet, monkeyTarget, wave,
-  addScore, setDifficulty, draw, handleEvents,
-  setBlurScale(k) { BLUR = k; buildBoard(); dotsShown = -1; }
+  addScore, setDifficulty, draw, handleEvents, drawCow, drawMonkey,
+  setBlurScale(k) { BLUR = k; buildBoard(); dotsShown = -1; },
+  pixelRatio() { return DPR; }
 };
 
 // ---- Dots, power pellets, fruit and score ----
@@ -801,7 +802,7 @@ function collisions() {
   const cow = G.cow;
   for (const m of G.monkeys) {
     if (m.state !== 'out') continue;
-    if (Math.hypot(m.x - cow.x, m.y - cow.y) >= 0.6) continue;
+    if (Math.hypot(m.x - cow.x, m.y - cow.y) >= 0.75) continue;
     if (m.fright) {
       addScore(200 * Math.pow(2, G.frightChain));
       G.frightChain++;
@@ -875,7 +876,7 @@ fitCanvas();
 function disc(c, x, y, r) { c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU); }
 
 // The outline of the walls, as smooth rounded loops
-const INSET = 6, R_OUT = 5.5, R_IN = 4, R_DOOR = 2, R_FIELD = 14;
+const INSET = 6.5, R_OUT = 5, R_IN = 4, R_DOOR = 2, R_FIELD = 14;
 const WALL_LOOPS = traceLoops();
 function corners(loop) {
   const out = [];
@@ -951,7 +952,7 @@ function buildBoard() {
   c.lineCap = 'round';
   wallPath(c);
   c.strokeStyle = COL.wall;
-  c.lineWidth = 3;
+  c.lineWidth = 2.4;
   c.shadowColor = 'rgba(59,108,255,0.5)';
   c.shadowBlur = glow(5);
   c.stroke();
@@ -959,21 +960,21 @@ function buildBoard() {
   c.shadowColor = 'rgba(0,0,0,0)';
   wallPath(c);
   c.strokeStyle = COL.wallCore;
-  c.lineWidth = 1.1;
+  c.lineWidth = 0.9;
   c.stroke();
   // the door of the ghost house
   c.strokeStyle = COL.door;
-  c.lineWidth = 3;
+  c.lineWidth = 2.4;
   c.shadowColor = 'rgba(255,120,220,0.5)';
   c.shadowBlur = glow(5);
   c.beginPath();
-  c.moveTo(X(13) - 4.5, Y(12.5));
-  c.lineTo(X(15) + 4.5, Y(12.5));
+  c.moveTo(X(13) - 5.3, Y(12.5));
+  c.lineTo(X(15) + 5.3, Y(12.5));
   c.stroke();
   c.shadowBlur = 0;
   c.shadowColor = 'rgba(0,0,0,0)';
   c.strokeStyle = COL.doorCore;
-  c.lineWidth = 1.1;
+  c.lineWidth = 0.9;
   c.stroke();
 }
 function dotAt(c, r) {
@@ -1100,102 +1101,154 @@ function drawFruit(kind, x, y, s) {
 }
 
 // ---- The cow of vines ----
-// The cow is drawn facing right and then turned to the way it moves.
-function leaf(x, y, angle, len, wid, fill, vein) {
+// The cow is a face woven from vines. It stands upright and looks the way it moves.
+// open is 0 for a closed mouth and 1 for a wide one. wilt is 0 in play and goes up to 1 when the cow is caught.
+function vineLeaf(x, y, angle, len, wid) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  ctx.fillStyle = fill;
+  ctx.fillStyle = '#7fd65a';
   ctx.beginPath();
   ctx.moveTo(0, 0);
   ctx.quadraticCurveTo(len * 0.5, -wid, len, 0);
   ctx.quadraticCurveTo(len * 0.5, wid, 0, 0);
   ctx.fill();
-  ctx.strokeStyle = vein;
-  ctx.lineWidth = 0.7;
+  ctx.strokeStyle = '#2c7a32';
+  ctx.lineWidth = 0.6;
   ctx.beginPath();
   ctx.moveTo(len * 0.15, 0);
-  ctx.lineTo(len * 0.85, 0);
+  ctx.lineTo(len * 0.8, 0);
   ctx.stroke();
   ctx.restore();
 }
-function cowBody(R, mouth) {
+function cowHeadPath() {
   ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.arc(0, 0, R, mouth, TAU - mouth);
+  ctx.moveTo(-10, -2.5);
+  ctx.bezierCurveTo(-10, -11.5, 10, -11.5, 10, -2.5);
+  ctx.bezierCurveTo(10, 4.5, 6.5, 9.4, 0, 9.4);
+  ctx.bezierCurveTo(-6.5, 9.4, -10, 4.5, -10, -2.5);
   ctx.closePath();
 }
-function drawCow(x, y, s, d, mouth) {
-  const R = s * 0.41;
+// The vines that cross the head and weave it together
+function vineStrands() {
+  ctx.beginPath();
+  ctx.moveTo(-10, -1);
+  ctx.bezierCurveTo(-7, -7.5, -2, -9.2, 2, -9.4);
+  ctx.moveTo(10, -2);
+  ctx.bezierCurveTo(8.5, 4, 4, 8.6, -1, 9.4);
+  ctx.moveTo(-9, 5);
+  ctx.bezierCurveTo(-4, 6, 4, -6, 9, -5);
+  ctx.moveTo(-6, -8.6);
+  ctx.bezierCurveTo(-1, -4, 2, 3, 7, 7.6);
+  ctx.moveTo(6, -8.6);
+  ctx.bezierCurveTo(1, -4, -2, 3, -7, 7.6);
+}
+function drawCow(x, y, s, look, open, wilt) {
+  const k = s / 28;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(Math.atan2(d.y, d.x));
-  // ears, horns and leaves sit behind the body
-  for (const sgn of [-1, 1]) {
-    const ear = 1.75 * sgn, horn = 2.3 * sgn, back = 2.9 * sgn;
-    leaf(Math.cos(ear) * (R - 1.5), Math.sin(ear) * (R - 1.5), ear, s * 0.2, s * 0.085, '#7fd65a', '#2c7a32');
-    ctx.strokeStyle = '#fff3cf';
-    ctx.lineWidth = s * 0.1;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(Math.cos(horn) * (R - 1.5), Math.sin(horn) * (R - 1.5));
-    ctx.lineTo(Math.cos(horn - 0.3 * sgn) * (R + s * 0.1), Math.sin(horn - 0.3 * sgn) * (R + s * 0.1));
-    ctx.stroke();
-    leaf(Math.cos(back) * (R - 1.5), Math.sin(back) * (R - 1.5), back, s * 0.17, s * 0.075, '#9be870', '#2c7a32');
+  ctx.scale(k * (1 - wilt * 0.55), k * (1 - wilt * 0.55));
+  if (wilt > 0) {
+    ctx.rotate(wilt * 0.6);
+    ctx.globalAlpha = Math.max(0, 1 - wilt * wilt);
   }
-  // the body
-  cowBody(R, mouth);
-  const g = ctx.createRadialGradient(-R * 0.25, -R * 0.3, R * 0.1, 0, 0, R);
-  g.addColorStop(0, '#c4f79c');
-  g.addColorStop(0.55, '#5cbd4a');
-  g.addColorStop(1, '#2c7a32');
-  ctx.fillStyle = g;
-  ctx.shadowColor = 'rgba(120,255,120,0.35)';
+  // the leaves on the vine: two ears at the sides, two at the cheeks, two on the top, two under the chin
+  vineLeaf(-9.4, -4.2, Math.PI - 0.46, 4.2, 2.3);
+  vineLeaf(9.4, -4.2, 0.46, 4.2, 2.3);
+  vineLeaf(-8.8, 4.8, Math.PI - 0.63, 3.4, 1.8);
+  vineLeaf(8.8, 4.8, 0.63, 3.4, 1.8);
+  vineLeaf(-1.6, -8.8, Math.PI + 1.18, 3.6, 1.8);
+  vineLeaf(1.6, -8.8, -1.18, 3.6, 1.8);
+  vineLeaf(-4.6, 8.4, Math.PI - 0.95, 3, 1.6);
+  vineLeaf(4.6, 8.4, 0.95, 3, 1.6);
+  // the head: dark green inside, woven from vines
+  cowHeadPath();
+  ctx.fillStyle = '#17401f';
+  ctx.shadowColor = 'rgba(120,255,120,0.3)';
   ctx.shadowBlur = glow(4);
   ctx.fill();
   ctx.shadowBlur = 0;
   ctx.shadowColor = 'rgba(0,0,0,0)';
-  // the vines inside the body
   ctx.save();
-  cowBody(R, mouth);
+  cowHeadPath();
   ctx.clip();
-  ctx.strokeStyle = 'rgba(226,255,196,0.9)';
-  ctx.lineWidth = s * 0.045;
   ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-R, -R * 0.35);
-  ctx.quadraticCurveTo(-R * 0.2, -R * 0.95, R * 0.8, -R * 0.4);
-  ctx.moveTo(-R * 0.95, R * 0.5);
-  ctx.quadraticCurveTo(-R * 0.1, R * 0.05, R * 0.85, R * 0.6);
-  ctx.moveTo(-R * 0.5, -R);
-  ctx.quadraticCurveTo(-R * 0.3, 0, -R * 0.55, R);
+  ctx.strokeStyle = '#2f7d3a';
+  ctx.lineWidth = 2.1;
+  vineStrands();
+  ctx.stroke();
+  ctx.strokeStyle = '#62c44c';
+  ctx.lineWidth = 0.7;
+  vineStrands();
   ctx.stroke();
   ctx.restore();
-  cowBody(R, mouth);
-  ctx.strokeStyle = '#1c5a26';
-  ctx.lineWidth = s * 0.045;
+  cowHeadPath();
+  ctx.strokeStyle = '#58b947';
+  ctx.lineWidth = 2.2;
   ctx.stroke();
-  // the pink lips along the mouth
-  ctx.strokeStyle = '#ff9fbd';
-  ctx.lineWidth = s * 0.09;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
+  cowHeadPath();
+  ctx.strokeStyle = '#c4f79c';
+  ctx.lineWidth = 0.6;
+  ctx.stroke();
+  // the horns, on top of the head
   for (const sgn of [-1, 1]) {
-    const a = mouth * sgn;
-    ctx.moveTo(Math.cos(a) * R * 0.42, Math.sin(a) * R * 0.42);
-    ctx.lineTo(Math.cos(a) * (R - 1), Math.sin(a) * (R - 1));
+    ctx.fillStyle = '#fff6dc';
+    ctx.strokeStyle = '#c9a468';
+    ctx.lineWidth = 0.7;
+    ctx.beginPath();
+    ctx.moveTo(sgn * 4.4, -8.2);
+    ctx.quadraticCurveTo(sgn * 5.2, -11.8, sgn * 9, -9.9);
+    ctx.quadraticCurveTo(sgn * 7.6, -8.2, sgn * 7.8, -5.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
+  // the lower jaw, then the dark mouth, then the muzzle on top
+  const drop = open * 3;
+  ctx.fillStyle = '#f4a9bb';
+  ctx.strokeStyle = '#d9738f';
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.ellipse(0, 7.4 + drop, 4.4, 2, 0, 0, TAU);
+  ctx.fill();
   ctx.stroke();
+  ctx.fillStyle = '#4a0f1e';
+  ctx.beginPath();
+  ctx.ellipse(0, 7.4 + drop * 0.55, 3.9, 0.45 + open * 1.7, 0, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#f4a9bb';
+  ctx.beginPath();
+  ctx.ellipse(0, 3.6, 5.6, 3.5, 0, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#b84a6e';
+  ctx.beginPath();
+  ctx.ellipse(-2, 3, 0.7, 1.1, 0, 0, TAU);
+  ctx.moveTo(2.7, 3);
+  ctx.ellipse(2, 3, 0.7, 1.1, 0, 0, TAU);
+  ctx.fill();
   // the eyes
   for (const sgn of [-1, 1]) {
-    const ex = Math.cos(0.8 * sgn) * R * 0.48, ey = Math.sin(0.8 * sgn) * R * 0.48;
+    const ex = sgn * 4.4, ey = -3.4;
+    if (wilt > 0) { // caught: the eyes are crosses
+      ctx.strokeStyle = '#e9ffd9';
+      ctx.lineWidth = 1.1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(ex - 1.7, ey - 1.7);
+      ctx.lineTo(ex + 1.7, ey + 1.7);
+      ctx.moveTo(ex + 1.7, ey - 1.7);
+      ctx.lineTo(ex - 1.7, ey + 1.7);
+      ctx.stroke();
+      continue;
+    }
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.ellipse(ex, ey, s * 0.09, s * 0.11, 0, 0, TAU);
+    ctx.ellipse(ex, ey, 2.6, 3.1, 0, 0, TAU);
     ctx.fill();
     ctx.fillStyle = '#10240f';
     ctx.beginPath();
-    disc(ctx, ex + s * 0.03, ey, s * 0.05);
+    disc(ctx, ex + look.x * 1.1, ey + look.y * 1.1, 1.4);
     ctx.fill();
   }
   ctx.restore();
@@ -1203,86 +1256,168 @@ function drawCow(x, y, s, d, mouth) {
 
 // ---- The flaming monkeys ----
 const FLAME = {
-  red: { outer: '#ff3b2b', inner: '#ffd23a', name: '#ff6a5a' },
-  pink: { outer: '#ff6fc0', inner: '#ffe1f2', name: '#ff9bd2' },
-  cyan: { outer: '#18c8ff', inner: '#d6fbff', name: '#5fdcff' },
-  orange: { outer: '#ff8a14', inner: '#ffe27a', name: '#ffb04a' }
+  red: { tip: '#ff2a1f', mid: '#ff7a1a', core: '#ffe45c', glow: 'rgba(255,70,40,0.85)', name: '#ff6a5a' },
+  pink: { tip: '#ff4fb0', mid: '#ff9ad0', core: '#ffe6f4', glow: 'rgba(255,90,180,0.85)', name: '#ff9bd2' },
+  cyan: { tip: '#12b8ff', mid: '#7fe6ff', core: '#e6fcff', glow: 'rgba(30,190,255,0.85)', name: '#5fdcff' },
+  orange: { tip: '#ff7a00', mid: '#ffb02e', core: '#fff0a0', glow: 'rgba(255,140,20,0.85)', name: '#ffb04a' }
 };
-// A drop of fire that starts at (x, y) and points along angle
-function flameTongue(x, y, angle, len, wid, color) {
-  const tx = x + Math.cos(angle) * len, ty = y + Math.sin(angle) * len;
-  const px = -Math.sin(angle), py = Math.cos(angle);
-  const mx = x + Math.cos(angle) * len * 0.55, my = y + Math.sin(angle) * len * 0.55;
-  ctx.fillStyle = color;
+const FUR = { light: '#cf4a2c', dark: '#85260f', face: '#f3cfa8', belly: '#eabf96' };
+const FUR_SCARED = { light: '#4a6bff', dark: '#1b2f9e', face: '#b9c8ff', belly: '#d6e0ff' };
+const FUR_PALE = { light: '#f2f5ff', dark: '#b9c6ff', face: '#ffffff', belly: '#ffffff' };
+const FIRE_Y = 0.3; // the fire burns around this point of the monkey
+
+function oval(x, y, rx, ry) { ctx.moveTo(x + rx, y); ctx.ellipse(x, y, rx, ry, 0, 0, TAU); }
+
+// The five tongues of the fire: angle around the head, half width, height and lean. They are not alike, so the fire does not look like a crown.
+const TONGUES = [
+  [-2.58, 0.2, 0.22, 0.3],
+  [-2.02, 0.27, 0.6, 0.2],
+  [-1.42, 0.36, 1, 0.1],
+  [-0.86, 0.25, 0.42, -0.12],
+  [-0.4, 0.2, 0.18, -0.3]
+];
+// One layer of the fire: a wavy band around the head with tongues that rise from it.
+// side is the radius of the band and reach is the height of the tallest tongue.
+function fireLayer(side, reach, t, ph) {
+  const a0 = -Math.PI - 0.36, a1 = 0.36; // from the left side, over the top, to the right side
+  const steps = 96;
+  let first = null;
   ctx.beginPath();
-  ctx.moveTo(x + px * wid, y + py * wid);
-  ctx.quadraticCurveTo(mx + px * wid * 1.1, my + py * wid * 1.1, tx, ty);
-  ctx.quadraticCurveTo(mx - px * wid * 1.1, my - py * wid * 1.1, x - px * wid, y - py * wid);
-  ctx.closePath();
-  ctx.fill();
-}
-function monkeyHead(fur, furDark, face, look, scared) {
-  for (const sgn of [-1, 1]) { // ears
-    ctx.fillStyle = furDark;
-    ctx.beginPath();
-    disc(ctx, sgn * 9.2, 2, 3.7);
-    ctx.fill();
-    ctx.fillStyle = face;
-    ctx.beginPath();
-    disc(ctx, sgn * 9.2, 2, 2);
-    ctx.fill();
+  for (let k = 0; k <= steps; k++) {
+    const a = a0 + (a1 - a0) * k / steps;
+    let lift = 0, lean = 0;
+    for (let j = 0; j < TONGUES.length; j++) {
+      const tg = TONGUES[j];
+      const grow = 1 + 0.25 * Math.sin(t * (9 + j * 2.3) + j * 2.1 + ph);
+      const sway = 0.07 * Math.sin(t * 6 + j * 1.3 + ph);
+      const d = Math.abs(a - tg[0] - sway) / tg[1];
+      if (d >= 1) continue;
+      const h = tg[2] * grow * Math.pow(1 - d, 1.25);
+      if (h > lift) { lift = h; lean = tg[3] + 0.16 * Math.sin(t * 7 + j * 1.7 + ph); }
+    }
+    const r = side + 0.35 * Math.sin(a * 4 + t * 6 + ph) + 0.2 * Math.sin(a * 7 - t * 9 + ph * 2) + reach * lift;
+    const ang = a + lean * Math.pow(lift, 1.4) * 1.4;
+    const x = Math.cos(ang) * r, y = FIRE_Y + Math.sin(ang) * r;
+    if (k === 0) { first = [x, y]; ctx.moveTo(x, y); } else ctx.lineTo(x, y);
   }
-  const g = ctx.createLinearGradient(0, -7.5, 0, 11.5);
-  g.addColorStop(0, fur);
-  g.addColorStop(1, furDark);
+  ctx.quadraticCurveTo(0, FIRE_Y + 7, first[0], first[1]); // back through the head, which hides this part
+  ctx.closePath();
+}
+
+function monkeyBody(fur, side, look, t, ph) {
+  ctx.lineCap = 'round';
+  // the tail
+  ctx.strokeStyle = fur.dark;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(side * 3.3, 10.4);
+  ctx.bezierCurveTo(side * 7.2, 12.4, side * 10.2, 10.4, side * 9.4, 7.2);
+  ctx.stroke();
+  // the feet: they step up and down as the monkey runs
+  const stride = Math.sin(t * 14 + ph) * 0.8;
+  ctx.fillStyle = fur.dark;
+  ctx.beginPath();
+  disc(ctx, -2.4, 12.4 - Math.max(0, stride), 1.3);
+  disc(ctx, 2.4, 12.4 - Math.max(0, -stride), 1.3);
+  ctx.fill();
+  // the body and the belly
+  const g = ctx.createLinearGradient(0, 5.4, 0, 12.6);
+  g.addColorStop(0, fur.light);
+  g.addColorStop(1, fur.dark);
   ctx.fillStyle = g;
   ctx.beginPath();
-  disc(ctx, 0, 2, 9.5);
+  ctx.ellipse(0, 9, 4.7, 3.6, 0, 0, TAU);
   ctx.fill();
-  ctx.fillStyle = face; // the pale face
+  ctx.fillStyle = fur.belly;
   ctx.beginPath();
-  ctx.ellipse(0, 4.6, 6.8, 5.6, 0, 0, TAU);
+  ctx.ellipse(0, 9.6, 2.7, 2.1, 0, 0, TAU);
   ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(-2.9, 0.2, 3, 3.4, 0, 0, TAU);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(2.9, 0.2, 3, 3.4, 0, 0, TAU);
-  ctx.fill();
-  for (const sgn of [-1, 1]) { // eyes
-    ctx.fillStyle = '#ffffff';
+  // the arms reach to the way the monkey goes
+  const wave = Math.sin(t * 10 + ph) * 0.6;
+  ctx.strokeStyle = fur.dark;
+  ctx.lineWidth = 2.2;
+  for (const sgn of [-1, 1]) {
+    const hx = sgn * 8.4 + look.x * 2.4, hy = 2.4 + look.y * 2.4 + sgn * wave;
     ctx.beginPath();
-    if (scared) disc(ctx, sgn * 3, 0.4, 1.7);
-    else ctx.ellipse(sgn * 3, 0.4, 2.3, 2.9, 0, 0, TAU);
-    ctx.fill();
-    ctx.fillStyle = '#1a120a';
+    ctx.moveTo(sgn * 3.8, 7.2);
+    ctx.quadraticCurveTo(sgn * 8 + look.x, 6.6 + look.y, hx, hy);
+    ctx.stroke();
+    ctx.fillStyle = fur.face;
     ctx.beginPath();
-    disc(ctx, sgn * 3 + look.x * 0.9, 0.4 + look.y * 0.9, scared ? 0.8 : 1.3);
+    disc(ctx, hx, hy, 1.5);
     ctx.fill();
   }
-  ctx.fillStyle = '#5e3a1e'; // nose
+}
+
+function monkeyHead(fur, look, scared) {
+  const fx = look.x * 1, fy = look.y * 0.8; // the face turns a little to the way the monkey goes
+  for (const sgn of [-1, 1]) { // the ears
+    ctx.fillStyle = fur.dark;
+    ctx.beginPath();
+    disc(ctx, sgn * 6.9, FIRE_Y - 1.3, 2.4);
+    ctx.fill();
+    ctx.fillStyle = fur.face;
+    ctx.beginPath();
+    disc(ctx, sgn * 6.9 + fx * 0.3, FIRE_Y - 1.3, 1.2);
+    ctx.fill();
+  }
+  const g = ctx.createLinearGradient(0, FIRE_Y - 6.8, 0, FIRE_Y + 6.8);
+  g.addColorStop(0, fur.light);
+  g.addColorStop(1, fur.dark);
+  ctx.fillStyle = g;
   ctx.beginPath();
-  disc(ctx, -1.1, 4.6, 0.6);
-  disc(ctx, 1.1, 4.6, 0.6);
+  disc(ctx, 0, FIRE_Y, 6.8);
   ctx.fill();
-  ctx.strokeStyle = '#5e3a1e';
-  ctx.lineWidth = 0.9;
+  ctx.fillStyle = fur.face; // the pale face: a muzzle and two brows
+  ctx.beginPath();
+  oval(fx, FIRE_Y + 2.4 + fy, 4.6, 3.4);
+  oval(fx - 2.4, FIRE_Y - 1.3 + fy, 2.5, 2.7);
+  oval(fx + 2.4, FIRE_Y - 1.3 + fy, 2.5, 2.7);
+  ctx.fill();
+  for (const sgn of [-1, 1]) { // the eyes
+    const ex = fx + sgn * 2.4, ey = FIRE_Y - 1.4 + fy;
+    if (scared) {
+      ctx.fillStyle = '#1b2f9e';
+      ctx.beginPath();
+      disc(ctx, ex, ey, 0.9);
+      ctx.fill();
+      continue;
+    }
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    oval(ex, ey, 1.75, 2.2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1430';
+    ctx.beginPath();
+    disc(ctx, ex + look.x * 0.7, ey + look.y * 0.7, 1.05);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#5a2412'; // the nose
+  ctx.beginPath();
+  disc(ctx, fx - 0.75, FIRE_Y + 1.6 + fy, 0.45);
+  disc(ctx, fx + 0.75, FIRE_Y + 1.6 + fy, 0.45);
+  ctx.fill();
+  ctx.strokeStyle = scared ? '#1b2f9e' : '#5a2412'; // the mouth
+  ctx.lineWidth = 0.8;
   ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
   ctx.beginPath();
   if (scared) {
-    ctx.moveTo(-3, 7.6);
-    ctx.lineTo(-1.5, 6.8);
-    ctx.lineTo(0, 7.6);
-    ctx.lineTo(1.5, 6.8);
-    ctx.lineTo(3, 7.6);
+    ctx.moveTo(fx - 2.4, FIRE_Y + 4.4 + fy);
+    ctx.lineTo(fx - 1.2, FIRE_Y + 3.6 + fy);
+    ctx.lineTo(fx, FIRE_Y + 4.4 + fy);
+    ctx.lineTo(fx + 1.2, FIRE_Y + 3.6 + fy);
+    ctx.lineTo(fx + 2.4, FIRE_Y + 4.4 + fy);
   } else {
-    ctx.moveTo(-2.2, 7);
-    ctx.quadraticCurveTo(0, 8.6, 2.2, 7);
+    ctx.moveTo(fx - 2, FIRE_Y + 3.4 + fy);
+    ctx.quadraticCurveTo(fx, FIRE_Y + 4.9 + fy, fx + 2, FIRE_Y + 3.4 + fy);
   }
   ctx.stroke();
 }
+
 function drawMonkey(m, x, y, s, t) {
   const look = m.dir;
+  const ph = (m.id || 0) * 1.9; // each monkey burns and waves in its own rhythm
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(s / 28, s / 28);
@@ -1290,38 +1425,55 @@ function drawMonkey(m, x, y, s, t) {
     for (const sgn of [-1, 1]) {
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.ellipse(sgn * 3.4, 0, 3, 3.8, 0, 0, TAU);
+      oval(sgn * 2.6, FIRE_Y, 2.3, 2.8);
       ctx.fill();
       ctx.fillStyle = '#1b2a9a';
       ctx.beginPath();
-      disc(ctx, sgn * 3.4 + look.x * 1.2, look.y * 1.2, 1.6);
+      disc(ctx, sgn * 2.6 + look.x * 1, FIRE_Y + look.y * 1, 1.3);
       ctx.fill();
     }
     ctx.restore();
     return;
   }
+  const side = look.x !== 0 ? -look.x : (m.tailSide || 1); // the tail is on the side away from the way the monkey goes
+  m.tailSide = side;
   if (m.fright) { // blue and shivering, the flames are out
     const flash = G.frightT < 2 && Math.floor(t * 5) % 2 === 0;
-    ctx.translate(Math.sin(t * 60) * 0.5, 0);
-    if (flash) monkeyHead('#e8eeff', '#b9c6ff', '#ffffff', look, true);
-    else monkeyHead('#2b4bff', '#1b2f9e', '#9bb4ff', look, true);
+    ctx.translate(Math.sin(t * 60) * 0.4, 0);
+    const fur = flash ? FUR_PALE : FUR_SCARED;
+    monkeyBody(fur, side, look, t, ph);
+    monkeyHead(fur, look, true);
     ctx.restore();
     return;
   }
   const f = FLAME[m.flame];
-  const tongues = 7;
-  const shape = [];
-  for (let i = 0; i < tongues; i++) {
-    const a = -Math.PI * (0.08 + 0.84 * i / (tongues - 1)); // around the top of the head
-    shape.push([a, 1 + 0.22 * Math.sin(t * 11 + i * 2.3), 0.12 * Math.sin(t * 7 + i * 1.7)]);
-  }
-  ctx.shadowColor = f.outer;
-  ctx.shadowBlur = glow(5);
-  for (const [a, flick, sway] of shape) flameTongue(Math.cos(a) * 6, 2 + Math.sin(a) * 6, a + sway, 8.2 * flick, 3.4, f.outer);
+  const heat = ctx.createRadialGradient(0, FIRE_Y, 6.5, 0, FIRE_Y, 13.5); // yellow at the head, red at the tips
+  heat.addColorStop(0, f.core);
+  heat.addColorStop(0.35, f.mid);
+  heat.addColorStop(1, f.tip);
+  ctx.shadowColor = f.glow;
+  ctx.shadowBlur = glow(4);
+  ctx.fillStyle = heat;
+  fireLayer(8.8, 3.9, t, ph);
+  ctx.fill();
   ctx.shadowBlur = 0;
   ctx.shadowColor = 'rgba(0,0,0,0)';
-  for (const [a, flick, sway] of shape) flameTongue(Math.cos(a) * 6, 2 + Math.sin(a) * 6, a + sway, 5 * flick, 2, f.inner);
-  monkeyHead('#8a5a33', '#5e3a1e', '#e8c39a', look, false);
+  ctx.fillStyle = f.core;
+  fireLayer(7.5, 2.4, t, ph);
+  ctx.fill();
+  ctx.fillStyle = f.core; // sparks that rise from the tongues and fade
+  for (let j = 0; j < 3; j++) {
+    const life = (t * 1.3 + j * 0.41) % 1;
+    const a = [-1.95, -1.35, -0.9][j] + 0.12 * Math.sin(j * 2.7);
+    const r = 11.6 + life * 1.8;
+    ctx.globalAlpha = (1 - life) * 0.95;
+    ctx.beginPath();
+    disc(ctx, Math.cos(a) * r, FIRE_Y + Math.sin(a) * r, 0.7 - 0.3 * life);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  monkeyBody(FUR, side, look, t, ph);
+  monkeyHead(FUR, look, false);
   ctx.restore();
 }
 
@@ -1402,7 +1554,7 @@ function drawHud() {
     text(cowIsP1 ? 'MONKEY' : 'COW', 680, 854, 3, cowIsP1 ? FLAME.red.name : '#8fe36a', 'right');
     return;
   }
-  for (let i = 0; i < Math.min(G.lives - 1, 5); i++) drawCow(80 + i * 32, 864, 22, DIRS.left, 0.45);
+  for (let i = 0; i < Math.min(G.lives - 1, 5); i++) drawCow(82 + i * 30, 864, 24, DIRS.left, 0.5, 0);
   const shown = Math.min(G.level, FRUIT_KINDS.length);
   for (let i = 0; i < shown; i++) drawFruit(FRUIT_KINDS[i], 664 - (shown - 1 - i) * 30, 862, 22);
 }
@@ -1418,10 +1570,10 @@ function darkPanel(x, y, w, h) {
 function drawTitle(t) {
   darkPanel(120, 286, 480, 330);
   text('VINE COW', W / 2, 310, 7, '#8fe36a', 'center');
-  text('AND THE FLAMING MONKEYS', W / 2, 378, 2, '#ff9d14', 'center');
-  drawCow(236, 462, 46, DIRS.right, 0.42);
+  text('AND THE RED MONKEYS', W / 2, 378, 2, '#ff9d14', 'center');
+  drawCow(232, 464, 56, DIRS.right, 0.6, 0);
   const cast = ['red', 'pink', 'cyan', 'orange'];
-  for (let i = 0; i < 4; i++) drawMonkey({ flame: cast[i], dir: DIRS.left, state: 'out', fright: false }, 330 + i * 52, 462, 42, t);
+  for (let i = 0; i < 4; i++) drawMonkey({ id: i, flame: cast[i], dir: DIRS.left, state: 'out', fright: false }, 332 + i * 56, 464, 52, t);
   if (Math.floor(t * 2) % 2 === 0) text('PRESS SPACE', W / 2, 526, 3, COL.text, 'center');
   text('ARROWS OR W A S D TO MOVE', W / 2, 572, 2, '#93a0cc', 'center');
 }
@@ -1468,14 +1620,12 @@ function draw() {
   if (G.fruit) drawFruit(fruitKind(G.level), X(G.fruit.x), Y(G.fruit.y) - 1, 24);
   if (G.cow) {
     if (G.phase === 'dying') {
-      const p = G.phaseT / DYING_TIME;
-      const scale = Math.max(0, 1 - Math.max(0, p - 0.45) / 0.5);
-      if (scale > 0.02) drawCow(X(G.cow.x), Y(G.cow.y), 28 * scale, G.cow.dir, Math.min(Math.PI, 0.4 + p * 4));
+      drawCow(X(G.cow.x), Y(G.cow.y), 33, G.cow.dir, 1, Math.min(1, G.phaseT / DYING_TIME));
     } else {
-      drawCow(X(G.cow.x), Y(G.cow.y), 28, G.cow.dir, 0.05 + 0.42 * Math.abs(Math.sin(G.cow.chomp)));
+      drawCow(X(G.cow.x), Y(G.cow.y), 33, G.cow.dir, 0.05 + 0.42 * Math.abs(Math.sin(G.cow.chomp)), 0);
     }
   }
-  if (G.phase !== 'dying') for (const m of G.monkeys) drawMonkey(m, X(m.x), Y(m.y), 28, t);
+  if (G.phase !== 'dying') for (const m of G.monkeys) drawMonkey(m, X(m.x), Y(m.y), 33, t);
   drawHud();
   drawScreen(t);
 }
