@@ -396,6 +396,7 @@ function newGame(mode, seed) {
   resetDots();
   resetPositions();
   setPhase('ready');
+  emit('start');
 }
 
 // ---- Movement from tile centre to tile centre ----
@@ -452,6 +453,7 @@ function moverChoose(e, tx, ty) {
   return null;
 }
 function updateMover(e, speed, h) {
+  if (!e.started) return; // the cow and the monkey of a duel wait for the first key, as in the real game
   const w = e.want;
   if (w && !sameDir(w, e.dir)) {
     if (sameDir(w, opposite(e.dir))) {
@@ -492,10 +494,11 @@ function onKey(code, down) {
   }
   const name = KEY_DIR[code];
   if (!name || !G.cow) return;
-  if (G.mode !== 'duel') { G.cow.want = DIRS[name]; return; }
+  if (G.mode !== 'duel') { G.cow.want = DIRS[name]; G.cow.started = true; return; }
   const player = code.startsWith('Key') ? 1 : 2;
   const mover = player === G.duel.cowPlayer ? G.cow : G.monkeys[0];
   mover.want = DIRS[name];
+  mover.started = true;
 }
 
 // ---- One frame ----
@@ -526,6 +529,7 @@ function tick(h) {
         setPhase('duelover');
       } else {
         setPhase('clear');
+        emit('clear');
       }
     }
   } else if (G.phase === 'dying') {
@@ -545,11 +549,12 @@ function step(dt) {
 }
 
 // ---- For the test tool ----
+const DRAWN = []; // every line of text of the last picture, for the tests
 loadHigh();
 globalThis.__hooks = {
   MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
   G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots, eatPellet, monkeyTarget, wave,
-  addScore, setDifficulty, draw, handleEvents, drawCow, drawMonkey,
+  addScore, setDifficulty, draw, handleEvents, drawCow, drawMonkey, parseSpotifyLink, texts: DRAWN,
   setBlurScale(k) { BLUR = k; buildBoard(); dotsShown = -1; },
   pixelRatio() { return DPR; }
 };
@@ -675,9 +680,9 @@ function makeMonkeys() {
   }));
 }
 function resetPositions() {
-  G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false, chomp: 0 };
+  G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false, chomp: 0, started: false };
   G.monkeys = makeMonkeys();
-  if (G.mode === 'duel') { G.monkeys = [G.monkeys[0]]; G.monkeys[0].human = true; }
+  if (G.mode === 'duel') { G.monkeys = [G.monkeys[0]]; G.monkeys[0].human = true; G.monkeys[0].started = false; }
   G.modeIndex = 0;
   G.modeT = 0;
   G.roundT = 0;
@@ -1600,6 +1605,7 @@ const FONT = {
 };
 function textWidth(str, s) { return str.length * 6 * s - s; }
 function text(str, x, y, s, color, align) {
+  DRAWN.push(str);
   const adv = 6 * s;
   if (align === 'center') x -= textWidth(str, s) / 2;
   else if (align === 'right') x -= textWidth(str, s);
@@ -1681,6 +1687,7 @@ function drawScreen(t) {
 
 // One picture of the game
 function draw() {
+  DRAWN.length = 0;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   if (dotsShown !== G.dotsVersion) { buildDots(); dotsShown = G.dotsVersion; }
   ctx.drawImage(boardLayer.el, 0, 0, W, H);
@@ -1706,14 +1713,152 @@ function draw() {
   drawScreen(t);
 }
 
-function handleEvents() { G.events.length = 0; } // the sounds and the effects read the events later
+// ---- Sound effects ----
+// Every effect is a few short tones made by the browser, so the file holds no sound.
+let audio = null;
+function wakeAudio() {
+  if (!audio) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    try { audio = new Ctor(); } catch (e) { audio = null; return null; }
+  }
+  if (audio.state === 'suspended') audio.resume();
+  return audio;
+}
+// One tone: it starts at f0 hertz and glides to f1 over dur seconds. delay is the wait before it starts.
+function tone(f0, f1, dur, type, vol, delay) {
+  if (!audio) return;
+  const t0 = audio.currentTime + (delay || 0);
+  const osc = audio.createOscillator();
+  const gain = audio.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(f0, t0);
+  if (f1 !== f0) osc.frequency.exponentialRampToValueAtTime(f1, t0 + dur);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain);
+  gain.connect(audio.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.03);
+}
+let dotFlip = false;
+const SOUNDS = {
+  dot() { dotFlip = !dotFlip; tone(dotFlip ? 300 : 420, dotFlip ? 440 : 280, 0.07, 'triangle', 0.14); },
+  pellet() { tone(280, 920, 0.2, 'sine', 0.22); tone(920, 1380, 0.22, 'sine', 0.16, 0.14); },
+  eatMonkey() { tone(180, 1250, 0.3, 'sawtooth', 0.16); },
+  fruit() { tone(660, 660, 0.08, 'square', 0.09); tone(880, 880, 0.08, 'square', 0.09, 0.09); tone(1320, 1320, 0.16, 'square', 0.09, 0.18); },
+  fruitAppear() { tone(520, 780, 0.12, 'sine', 0.12); },
+  caught() { tone(720, 80, 1.1, 'sawtooth', 0.18); tone(360, 40, 1.1, 'square', 0.06, 0.05); },
+  start() { tone(262, 262, 0.12, 'square', 0.1); tone(330, 330, 0.12, 'square', 0.1, 0.14); tone(392, 392, 0.12, 'square', 0.1, 0.28); tone(523, 523, 0.26, 'square', 0.1, 0.42); },
+  clear() { tone(523, 523, 0.1, 'square', 0.1); tone(659, 659, 0.1, 'square', 0.1, 0.11); tone(784, 784, 0.1, 'square', 0.1, 0.22); tone(1047, 1047, 0.3, 'square', 0.1, 0.33); },
+  extra() { tone(880, 880, 0.08, 'sine', 0.16); tone(1175, 1175, 0.08, 'sine', 0.16, 0.09); tone(1568, 1568, 0.2, 'sine', 0.16, 0.18); },
+  gameOver() { tone(392, 196, 0.5, 'triangle', 0.2); tone(294, 147, 0.7, 'triangle', 0.2, 0.45); },
+  duelOver() { tone(392, 392, 0.14, 'square', 0.1); tone(523, 523, 0.14, 'square', 0.1, 0.16); tone(659, 659, 0.4, 'square', 0.1, 0.32); }
+};
+function playSound(name) {
+  if (!document.getElementById('sound').checked) return;
+  const fn = SOUNDS[name];
+  if (fn && audio) fn();
+}
+function handleEvents() {
+  for (const name of G.events) playSound(name);
+  G.events.length = 0;
+}
 
-//@@NEXT@@
+// ---- The Mario Kart music from Spotify ----
+const SPOTIFY_KEY = 'vinecow.spotify';
+const SPOTIFY_API = 'https://open.spotify.com/embed/iframe-api/v1';
+let spotifyApi = null;        // the official player script, when it has loaded
+let spotifyApiState = 'idle'; // idle, loading, ready or failed
+let spotifyPlayer = null;     // the player that is shown now
+
+// Reads a Spotify link and returns the kind and the id. It returns null when the link is not a playlist, an album or a track.
+function parseSpotifyLink(text) {
+  const m = /^(?:https?:\/\/open\.spotify\.com\/(?:intl-[a-z-]+\/)?(?:user\/[^/?#]+\/)?|spotify:)(playlist|album|track)[:/]([A-Za-z0-9]{10,})(?![A-Za-z0-9])/.exec(String(text).trim());
+  return m ? { kind: m[1], id: m[2] } : null;
+}
+function spotifyNote(text) { document.getElementById('spotifyNote').textContent = text; }
+function stopSpotify() {
+  if (spotifyPlayer && typeof spotifyPlayer.destroy === 'function') {
+    try { spotifyPlayer.destroy(); } catch (e) { /* the player is gone already */ }
+  }
+  spotifyPlayer = null;
+  document.getElementById('spotifyPlayer').replaceChildren();
+}
+function showSpotify(kind, id) {
+  stopSpotify();
+  const box = document.getElementById('spotifyPlayer');
+  const height = kind === 'track' ? 152 : 352;
+  if (spotifyApi) { // the official player can start the music by itself
+    try {
+      const el = spotifyApi.createElement('spotify:' + kind + ':' + id, { width: '100%', height });
+      spotifyPlayer = el;
+      box.appendChild(el);
+      if (typeof el.on === 'function') el.on('ready', () => { if (spotifyPlayer === el) { try { el.togglePlay(); } catch (e) { /* the player needs a click */ } } });
+      spotifyNote('The music starts by itself. If it does not, press play in the player.');
+      return;
+    } catch (e) { spotifyPlayer = null; box.replaceChildren(); }
+  }
+  const frame = document.createElement('iframe');
+  frame.src = 'https://open.spotify.com/embed/' + kind + '/' + id + '?utm_source=generator';
+  frame.width = '100%';
+  frame.height = String(height);
+  frame.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
+  frame.loading = 'lazy';
+  frame.title = 'Spotify player';
+  frame.style.border = '0';
+  box.appendChild(frame);
+  spotifyPlayer = frame;
+  spotifyNote('Press play in the player. The music needs an internet connection.');
+}
+function loadSpotifyApi() {
+  if (spotifyApiState !== 'idle') return;
+  spotifyApiState = 'loading';
+  window.onSpotifyIframeApiReady = api => { spotifyApi = api; spotifyApiState = 'ready'; };
+  const script = document.createElement('script');
+  script.src = SPOTIFY_API;
+  script.async = true;
+  script.onerror = () => { spotifyApiState = 'failed'; };
+  document.body.appendChild(script);
+}
+function setupSpotify() {
+  const marioKart = document.getElementById('marioKart');
+  const box = document.getElementById('spotifyBox');
+  const input = document.getElementById('spotifyLink');
+  const load = document.getElementById('spotifyLoad');
+  const find = document.getElementById('spotifyFind');
+  marioKart.addEventListener('change', () => {
+    marioKart.blur(); // the space key must start the game, not switch the music off
+    if (!marioKart.checked) { stopSpotify(); box.hidden = true; return; }
+    box.hidden = false;
+    loadSpotifyApi();
+    let saved = null;
+    try { saved = localStorage.getItem(SPOTIFY_KEY); } catch (e) { saved = null; }
+    const link = parseSpotifyLink(saved || '');
+    if (link) { input.value = saved; showSpotify(link.kind, link.id); }
+    else spotifyNote('Paste a Spotify link for a playlist, an album or a track, then press Load.');
+  });
+  load.addEventListener('click', () => {
+    load.blur();
+    const link = parseSpotifyLink(input.value);
+    if (!link) { stopSpotify(); spotifyNote('That is not a Spotify link for a playlist, an album or a track.'); return; }
+    try { localStorage.setItem(SPOTIFY_KEY, input.value.trim()); } catch (e) { /* the link lasts until the tab closes */ }
+    showSpotify(link.kind, link.id);
+  });
+  find.addEventListener('click', () => {
+    find.blur();
+    window.open('https://open.spotify.com/search/mario%20kart%20soundtrack', '_blank', 'noopener');
+  });
+}
 
 // ---- The page: keys, buttons and the frame loop ----
 const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'Enter', 'KeyP']);
 window.addEventListener('keydown', e => {
+  const tag = e.target && e.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return; // the player is typing a link
   if (GAME_KEYS.has(e.code)) e.preventDefault();
+  wakeAudio();
   onKey(e.code, true);
 });
 window.addEventListener('keyup', e => { onKey(e.code, false); });
@@ -1745,11 +1890,17 @@ function syncPanel() {
   if (high.textContent !== String(G.high)) high.textContent = String(G.high);
   if (level.textContent !== String(G.level)) level.textContent = String(G.level);
 }
-document.getElementById('onePlayer').addEventListener('click', () => { newGame('solo'); markButtons(); });
-document.getElementById('twoPlayers').addEventListener('click', () => { newGame('duel'); markButtons(); });
+const onePlayer = document.getElementById('onePlayer');
+const twoPlayers = document.getElementById('twoPlayers');
+onePlayer.addEventListener('click', () => { onePlayer.blur(); wakeAudio(); newGame('solo'); markButtons(); });
+twoPlayers.addEventListener('click', () => { twoPlayers.blur(); wakeAudio(); newGame('duel'); markButtons(); });
 for (const name of Object.keys(DIFFICULTY)) {
-  document.getElementById('level-' + name).addEventListener('click', () => { setDifficulty(name); markButtons(); });
+  const button = document.getElementById('level-' + name);
+  button.addEventListener('click', () => { button.blur(); setDifficulty(name); markButtons(); });
 }
+const soundSwitch = document.getElementById('sound');
+soundSwitch.addEventListener('change', () => { soundSwitch.blur(); });
+setupSpotify();
 
 let lastT = 0;
 function frame(now) {

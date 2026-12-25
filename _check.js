@@ -140,6 +140,9 @@ function boot(saved) {
         if (!els[id]) {
           els[id] = new FakeEl(id === 'board' ? 'canvas' : 'div', id);
           if (id === 'board') els[id].getContext = () => surface.ctx;
+          const tag = new RegExp('<[a-zA-Z]+[^>]*\\bid="' + id + '"[^>]*>').exec(html); // the start tag in the page
+          if (tag && /\shidden(\s|>)/.test(tag[0])) els[id].hidden = true;
+          if (tag && /\schecked(\s|>)/.test(tag[0])) els[id].checked = true;
         }
         return els[id];
       },
@@ -246,7 +249,7 @@ function playing(seed = 7) {
   return h;
 }
 function run(h, seconds) { const n = Math.round(seconds * 60); for (let i = 0; i < n; i++) h.step(1 / 60); }
-function place(h, x, y, dir) { const c = h.G.cow; c.x = x; c.y = y; c.dir = h.DIRS[dir]; c.want = null; }
+function place(h, x, y, dir) { const c = h.G.cow; c.x = x; c.y = y; c.dir = h.DIRS[dir]; c.want = null; c.started = true; }
 
 test('the cow starts in the middle of row 23', () => {
   const h = playing();
@@ -415,7 +418,7 @@ function parkCow(h) { // in the ghost house, where no monkey can reach it
   const c = h.G.cow;
   c.x = 13.5; c.y = 14.5; c.dir = h.DIRS.left; c.want = null;
 }
-function put(h, m, x, y, dir) { m.x = x; m.y = y; m.dir = h.DIRS[dir]; m.state = 'out'; m.decided = null; }
+function put(h, m, x, y, dir) { m.x = x; m.y = y; m.dir = h.DIRS[dir]; m.state = 'out'; m.decided = null; m.started = true; }
 
 test('the monkeys start in their places', () => {
   const m = withMonkeys().G.monkeys;
@@ -857,6 +860,335 @@ test('the cow of a duel can eat a frightened monkey', () => {
   parkCow(h);
   run(h, 5);
   eq(m.state, 'out', 'the monkey is not back in the maze');
+});
+
+// ---- The cow waits for the first key ----
+test('the cow waits for the first key', () => {
+  const h = playing();
+  run(h, 1);
+  eq(h.G.cow.x, 13.5, 'x without a key');
+  eq(h.G.cow.y, 23.5, 'y without a key');
+  h.key('KeyA', true);
+  run(h, 0.5);
+  near(h.G.cow.x, 9.5, 0.05, 'x after the key');
+});
+
+test('a key during the ready time starts the cow', () => {
+  const h = fresh().hooks;
+  h.newGame('solo', 7);
+  h.key('KeyD', true);
+  run(h, 3); // 2.4 seconds of ready time and 0.6 seconds of play
+  near(h.G.cow.x, 13.5 + 8 * 0.6, 0.1, 'x');
+});
+
+test('both players of a duel wait for their first key', () => {
+  const h = duel(seedWithCow(1));
+  run(h, 1);
+  eq(h.G.cow.x, 13.5, 'cow x');
+  eq(h.G.monkeys[0].x, 14, 'monkey x');
+  h.key('KeyA', true);
+  h.key('ArrowRight', true);
+  run(h, 0.5);
+  ok(h.G.cow.x < 13.5, 'the cow did not move');
+  ok(h.G.monkeys[0].x > 14, 'the monkey did not move');
+});
+
+// ---- Step 8: the panel and Spotify ----
+test('the link reader takes playlists, albums and tracks', () => {
+  const h = fresh().hooks;
+  const good = [
+    ['https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS?si=abc123', 'playlist', '37i9dQZF1DX8Uebhn9wzrS'],
+    ['https://open.spotify.com/album/1DFixLWuPkv3JT3gV5m3oV', 'album', '1DFixLWuPkv3JT3gV5m3oV'],
+    ['https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT', 'track', '4cOdK2wGLETKBW3PvgPWqT'],
+    ['  https://open.spotify.com/intl-de/playlist/37i9dQZF1DX8Uebhn9wzrS  ', 'playlist', '37i9dQZF1DX8Uebhn9wzrS'],
+    ['spotify:track:4cOdK2wGLETKBW3PvgPWqT', 'track', '4cOdK2wGLETKBW3PvgPWqT'],
+    ['https://open.spotify.com/user/nikwutz/playlist/37i9dQZF1DX8Uebhn9wzrS', 'playlist', '37i9dQZF1DX8Uebhn9wzrS']
+  ];
+  for (const [link, kind, id] of good) {
+    const got = h.parseSpotifyLink(link);
+    ok(got, 'no result for ' + link);
+    eq(got.kind, kind, 'kind of ' + link);
+    eq(got.id, id, 'id of ' + link);
+  }
+  const bad = ['https://open.spotify.com/artist/3TVXtAsR1Inumwj472S9r4', 'https://open.spotify.com/playlist/short', 'https://open.spotify.com/playlist/', 'https://example.com/playlist/37i9dQZF1DX8Uebhn9wzrS', 'hello', ''];
+  for (const link of bad) eq(h.parseSpotifyLink(link), null, 'accepted ' + link);
+});
+
+test('the Mario Kart switch shows and removes the Spotify player', () => {
+  const b = fresh({ 'vinecow.spotify': 'https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS' });
+  const sw = b.env.document.getElementById('marioKart');
+  const box = b.env.document.getElementById('spotifyBox');
+  const player = b.env.document.getElementById('spotifyPlayer');
+  eq(box.hidden, true, 'the box is shown before the switch is on');
+  sw.checked = true;
+  sw.fire('change');
+  eq(box.hidden, false, 'the box is hidden after the switch is on');
+  eq(player.children.length, 1, 'players in the box');
+  eq(player.children[0].tagName, 'IFRAME', 'the player is a frame');
+  ok(player.children[0].src.startsWith('https://open.spotify.com/embed/playlist/37i9dQZF1DX8Uebhn9wzrS'), 'the frame shows the saved playlist: ' + player.children[0].src);
+  eq(b.env.document.getElementById('spotifyLink').value, 'https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS', 'the link box');
+  eq(b.env.document.body.children.length, 1, 'the player script was not asked for');
+  ok(/iframe-api/.test(b.env.document.body.children[0].src), 'the script is not the Spotify player script');
+  sw.checked = false;
+  sw.fire('change');
+  eq(box.hidden, true, 'the box is shown after the switch is off');
+  eq(player.children.length, 0, 'the player is still there after the switch is off');
+});
+
+test('a pasted link is loaded and kept for the next visit', () => {
+  const b = fresh();
+  const sw = b.env.document.getElementById('marioKart');
+  const input = b.env.document.getElementById('spotifyLink');
+  const load = b.env.document.getElementById('spotifyLoad');
+  const player = b.env.document.getElementById('spotifyPlayer');
+  const note = b.env.document.getElementById('spotifyNote');
+  sw.checked = true;
+  sw.fire('change');
+  eq(player.children.length, 0, 'a player without a link');
+  ok(note.textContent.length > 0, 'no note without a link');
+  input.value = 'not a link';
+  load.fire('click');
+  eq(player.children.length, 0, 'a player for a wrong link');
+  ok(/not a Spotify link/.test(note.textContent), 'the note for a wrong link: ' + note.textContent);
+  input.value = 'https://open.spotify.com/album/1DFixLWuPkv3JT3gV5m3oV';
+  load.fire('click');
+  eq(player.children.length, 1, 'players after Load');
+  ok(player.children[0].src.startsWith('https://open.spotify.com/embed/album/1DFixLWuPkv3JT3gV5m3oV'), 'the frame shows the album');
+  eq(b.store['vinecow.spotify'], 'https://open.spotify.com/album/1DFixLWuPkv3JT3gV5m3oV', 'the saved link');
+  const b2 = fresh(b.store); // the next visit
+  const sw2 = b2.env.document.getElementById('marioKart');
+  sw2.checked = true;
+  sw2.fire('change');
+  eq(b2.env.document.getElementById('spotifyPlayer').children.length, 1, 'the player in a new visit');
+});
+
+test('the official Spotify player starts the music by itself', () => {
+  const b = fresh();
+  const sw = b.env.document.getElementById('marioKart');
+  const player = b.env.document.getElementById('spotifyPlayer');
+  sw.checked = true;
+  sw.fire('change');
+  const made = [];
+  b.env.window.onSpotifyIframeApiReady({ // the player script has loaded
+    createElement(uri, options) {
+      const el = b.env.document.createElement('div');
+      el.uri = uri;
+      el.options = options;
+      el.handlers = {};
+      el.on = (name, fn) => { el.handlers[name] = fn; };
+      el.togglePlay = () => { el.played = (el.played || 0) + 1; };
+      el.destroy = () => { el.gone = true; };
+      made.push(el);
+      return el;
+    }
+  });
+  b.env.document.getElementById('spotifyLink').value = 'spotify:track:4cOdK2wGLETKBW3PvgPWqT';
+  b.env.document.getElementById('spotifyLoad').fire('click');
+  eq(made.length, 1, 'players made by the script');
+  eq(player.children.length, 1, 'players in the box');
+  eq(made[0].uri, 'spotify:track:4cOdK2wGLETKBW3PvgPWqT', 'the player uri');
+  eq(made[0].played, undefined, 'the music started before the player was ready');
+  made[0].handlers.ready();
+  eq(made[0].played, 1, 'the music did not start when the player was ready');
+  sw.checked = false;
+  sw.fire('change');
+  eq(player.children.length, 0, 'the player is still in the box');
+  ok(made[0].gone, 'the player was not destroyed');
+});
+
+test('the Find button opens a Spotify search', () => {
+  const b = fresh();
+  b.env.document.getElementById('spotifyFind').fire('click');
+  eq(b.env.opened, 1, 'windows opened');
+});
+
+test('typing in the link box does not steer the cow', () => {
+  const b = fresh();
+  const h = b.hooks;
+  h.newGame('solo', 5);
+  h.startNow();
+  const typing = { code: 'KeyA', target: { tagName: 'INPUT' }, preventDefault() { this.stopped = true; } };
+  b.winListeners.keydown[0](typing);
+  eq(h.G.cow.want, null, 'the cow got a direction while the player was typing');
+  ok(!typing.stopped, 'the key was taken from the link box');
+  const playing = { code: 'KeyA', target: { tagName: 'BODY' }, preventDefault() { this.stopped = true; } };
+  b.winListeners.keydown[0](playing);
+  eq(h.G.cow.want, h.DIRS.left, 'the cow did not get the direction');
+  ok(playing.stopped, 'the key was not taken by the game');
+});
+
+// ---- Step 9: sound effects ----
+test('the sound effects play only when the sound switch is on', () => {
+  const b = fresh();
+  const h = b.hooks;
+  const sound = b.env.document.getElementById('sound');
+  eq(sound.checked, true, 'the sound switch is on at the start');
+  const asleep = FakeAudioContext.made;
+  h.newGame('solo', 5);
+  h.startNow();
+  h.G.monkeys = [];
+  b.winListeners.keydown[0]({ code: 'KeyA', target: { tagName: 'BODY' }, preventDefault() {} });
+  eq(FakeAudioContext.made, asleep + 1, 'the sound is not awake after a key');
+  h.handleEvents(); // the start sound
+  ok(FakeAudioContext.oscillators >= 4, 'no start sound');
+  const before = FakeAudioContext.oscillators;
+  run(h, 0.5);
+  h.handleEvents();
+  ok(FakeAudioContext.oscillators > before, 'no sound for the dots');
+  sound.checked = false;
+  const quiet = FakeAudioContext.oscillators;
+  h.key('KeyD', true);
+  run(h, 0.5);
+  h.handleEvents();
+  eq(FakeAudioContext.oscillators, quiet, 'a sound played with the switch off');
+});
+
+// ---- Step 10: the screens ----
+test('the title screen shows the name and the keys', () => {
+  const h = fresh().hooks;
+  h.draw();
+  ok(h.texts.includes('VINE COW'), 'no title');
+  ok(h.texts.includes('AND THE RED MONKEYS'), 'no second line');
+  ok(h.texts.includes('PRESS SPACE'), 'no start prompt');
+  ok(h.texts.includes('ARROWS OR W A S D TO MOVE'), 'no key help');
+});
+
+test('the ready screen names the roles of a duel', () => {
+  const h = fresh().hooks;
+  h.newGame('duel', 3);
+  h.draw();
+  const cowIsP1 = h.G.duel.cowPlayer === 1;
+  ok(h.texts.includes('PLAYER 1 IS THE ' + (cowIsP1 ? 'COW' : 'MONKEY')), 'no role for player 1: ' + h.texts.join('|'));
+  ok(h.texts.includes('PLAYER 2 IS THE ' + (cowIsP1 ? 'MONKEY' : 'COW')), 'no role for player 2');
+  ok(h.texts.includes('READY!'), 'no READY');
+});
+
+test('the pause screen shows PAUSED', () => {
+  const h = playing();
+  h.key('KeyP', true);
+  h.draw();
+  ok(h.texts.includes('PAUSED'), 'no PAUSED');
+});
+
+test('the game over screen shows GAME OVER', () => {
+  const h = withMonkeys();
+  for (let i = 0; i < 3; i++) { catchCow(h); run(h, 1.7); if (i < 2) run(h, 2.5); }
+  h.draw();
+  ok(h.texts.includes('GAME OVER'), 'no GAME OVER');
+});
+
+test('the duel over screen names the winner', () => {
+  const h = duel(1);
+  for (let i = 0; i < 3; i++) { catchCow(h); run(h, 1.7); if (i < 2) run(h, 2.5); }
+  h.draw();
+  ok(h.texts.includes('PLAYER ' + h.G.duel.winner + ' WINS!'), 'no winner: ' + h.texts.join('|'));
+});
+
+// ---- Step 11: long games ----
+function checkFrame(h, label) {
+  const G = h.G;
+  ok(Number.isFinite(G.cow.x) && Number.isFinite(G.cow.y), label + ': the cow position is not a number');
+  ok(h.canWalk(Math.floor(G.cow.x), Math.floor(G.cow.y)), label + ': the cow is in a wall at ' + G.cow.x + ',' + G.cow.y);
+  ok(G.score >= 0 && G.dotsLeft >= 0 && G.dotsLeft <= 244, label + ': a count is wrong');
+  let dots = 0;
+  for (let i = 0; i < G.dots.length; i++) if (G.dots[i]) dots++;
+  eq(dots, G.dotsLeft, label + ': the dots on the board do not match the count');
+  for (const m of G.monkeys) {
+    ok(Number.isFinite(m.x) && Number.isFinite(m.y), label + ': the position of ' + m.name + ' is not a number');
+    if (m.state === 'out') ok(h.canWalk(Math.floor(m.x), Math.floor(m.y)), label + ': ' + m.name + ' is in a wall at ' + m.x + ',' + m.y);
+    ok(['house', 'leaving', 'out', 'eyes', 'eyesIn', 'home'].includes(m.state), label + ': ' + m.name + ' has the state ' + m.state);
+  }
+}
+
+// Plays one game with the keys that pickKey returns, and checks after every frame that nothing is stuck.
+function playGame(h, pickKey, maxFrames, label) {
+  let frames = 0, lastPhase = '', phaseFrames = 0, snap = null, snapFrame = 0;
+  while (h.G.phase !== 'over' && frames < maxFrames) {
+    const k = pickKey(h, frames);
+    if (k) h.key(k, true);
+    h.step(1 / 60);
+    frames++;
+    if (frames % 30 === 0) checkFrame(h, label + ' frame ' + frames);
+    if (h.G.phase === lastPhase) phaseFrames++; else { lastPhase = h.G.phase; phaseFrames = 0; }
+    if (lastPhase !== 'play' && lastPhase !== 'over') ok(phaseFrames < 60 * 6, label + ': the game is stuck in ' + lastPhase);
+    if (lastPhase === 'play' && frames - snapFrame >= 180) { // every 3 seconds of play something must have moved
+      const monkeys = h.G.monkeys.map(m => m.x + ',' + m.y).join(' ');
+      const cow = h.G.cow.x + ',' + h.G.cow.y;
+      if (snap) {
+        ok(snap.monkeys !== monkeys, label + ': no monkey moved for 3 seconds at frame ' + frames);
+        ok(!h.G.cow.started || h.G.cow.blocked || snap.cow !== cow, label + ': the cow did not move for 3 seconds at frame ' + frames);
+      }
+      snap = { monkeys, cow };
+      snapFrame = frames;
+    }
+  }
+  return frames;
+}
+
+test('a long random game ends without a stuck state', () => {
+  for (const seed of [1, 2, 3]) {
+    const h = fresh().hooks;
+    h.newGame('solo', seed);
+    const r = lcg(seed * 77);
+    const names = ['KeyW', 'KeyA', 'KeyS', 'KeyD'];
+    playGame(h, (g, frames) => (frames % 20 === 0 ? names[Math.floor(r() * 4)] : null), 60 * 60 * 20, 'seed ' + seed);
+    eq(h.G.phase, 'over', 'seed ' + seed + ': the game did not end in 20 minutes');
+  }
+});
+
+// A cow that goes for the nearest dot and keeps away from the monkeys
+function botKey(h) {
+  const G = h.G, cow = G.cow;
+  const cx = Math.floor(cow.x), cy = Math.floor(cow.y);
+  const danger = new Set();
+  const monkeys = G.monkeys.filter(m => m.state === 'out' && !m.fright);
+  for (const m of monkeys) {
+    const mx = Math.floor(m.x), my = Math.floor(m.y);
+    for (let dx = -2; dx <= 2; dx++) for (let dy = -2; dy <= 2; dy++) {
+      if (Math.abs(dx) + Math.abs(dy) <= 2) danger.add((mx + dx) + ',' + (my + dy));
+    }
+  }
+  const STEPS = [[0, -1, 'KeyW'], [-1, 0, 'KeyA'], [0, 1, 'KeyS'], [1, 0, 'KeyD']];
+  const from = new Map();
+  const queue = [[cx, cy]];
+  from.set(cx + ',' + cy, null);
+  let goal = null;
+  for (let i = 0; i < queue.length && !goal; i++) {
+    const [x, y] = queue[i];
+    for (const [dx, dy, name] of STEPS) {
+      const nx = x + dx, ny = y + dy, key = nx + ',' + ny;
+      if (from.has(key) || !h.canWalk(nx, ny) || danger.has(key)) continue;
+      from.set(key, { x, y, name });
+      if (G.dots[ny * 28 + nx]) { goal = key; break; }
+      queue.push([nx, ny]);
+    }
+  }
+  if (goal) {
+    let k = goal, step = null;
+    while (from.get(k)) { step = from.get(k); k = step.x + ',' + step.y; }
+    return step.name;
+  }
+  let best = null, bestD = -1; // no safe dot: go away from the monkeys
+  for (const [dx, dy, name] of STEPS) {
+    const nx = cx + dx, ny = cy + dy;
+    if (!h.canWalk(nx, ny)) continue;
+    let d = Infinity;
+    for (const m of monkeys) d = Math.min(d, Math.hypot(m.x - nx - 0.5, m.y - ny - 0.5));
+    if (danger.has(nx + ',' + ny)) d -= 10;
+    if (d > bestD) { bestD = d; best = name; }
+  }
+  return best;
+}
+
+test('a careful cow clears levels and the game stays sound', () => {
+  let cleared = 0;
+  for (const seed of [5, 6, 7]) {
+    const h = fresh().hooks;
+    h.newGame('solo', seed);
+    playGame(h, (g, frames) => (frames % 6 === 0 && g.G.phase === 'play' ? botKey(g) : null), 60 * 60 * 10, 'seed ' + seed);
+    if (h.G.level > 1) cleared++;
+  }
+  ok(cleared >= 2, 'the careful cow cleared a level in only ' + cleared + ' of 3 games');
 });
 
 // ---- The report ----
