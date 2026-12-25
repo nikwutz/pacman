@@ -13,6 +13,8 @@ The game is one HTML file. There is nothing to install or build.
 
 Keep `Vine Cow.app` in the same folder as `pacman.html`.
 
+If you download the folder from GitHub on another Mac, the system may block the app the first time. Then open Privacy and Security in the System Settings. It shows a button to open the app anyway.
+
 On GitHub, open the file and click the download icon to save it to your computer.
 
 ## Rules
