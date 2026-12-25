@@ -1,0 +1,17 @@
+#!/bin/sh
+# Vine Cow. This app opens the game in Google Chrome.
+# The game file pacman.html must be in the same folder as this app.
+
+here="$(cd "$(dirname "$0")" && pwd)"
+game="$(cd "$here/../../.." && pwd)/pacman.html"
+
+if [ ! -f "$game" ]; then
+  osascript -e 'display alert "Vine Cow" message "The file pacman.html is not in the same folder as the app. Put the app next to pacman.html and open it again."'
+  exit 1
+fi
+
+if [ -d "/Applications/Google Chrome.app" ]; then
+  open -a "Google Chrome" "$game"
+else
+  open "$game"
+fi
