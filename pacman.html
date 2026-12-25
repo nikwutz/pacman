@@ -380,6 +380,12 @@ function setPhase(p) { G.phase = p; G.phaseT = 0; }
 function newGame(mode, seed) {
   G.mode = mode === 'duel' ? 'duel' : 'solo';
   G.rng = makeRng(seed === undefined ? (Math.random() * 4294967296) >>> 0 : seed);
+  if (G.mode === 'duel') {
+    const cowPlayer = G.rng() < 0.5 ? 1 : 2;
+    G.duel = { cowPlayer, monkeyPlayer: cowPlayer === 1 ? 2 : 1, catches: 0, winner: null };
+  } else {
+    G.duel = null;
+  }
   G.level = 1;
   G.score = 0;
   G.lives = 3;
@@ -479,7 +485,10 @@ function onKey(code, down) {
   }
   const name = KEY_DIR[code];
   if (!name || !G.cow) return;
-  G.cow.want = DIRS[name];
+  if (G.mode !== 'duel') { G.cow.want = DIRS[name]; return; }
+  const player = code.startsWith('Key') ? 1 : 2;
+  const mover = player === G.duel.cowPlayer ? G.cow : G.monkeys[0];
+  mover.want = DIRS[name];
 }
 
 // ---- One frame ----
@@ -503,7 +512,15 @@ function tick(h) {
       }
     }
     updateWave(h);
-    if (G.dotsLeft === 0 && G.phase === 'play') setPhase('clear');
+    if (G.dotsLeft === 0 && G.phase === 'play') {
+      if (G.mode === 'duel') {
+        G.duel.winner = G.duel.cowPlayer;
+        saveHigh();
+        setPhase('duelover');
+      } else {
+        setPhase('clear');
+      }
+    }
   } else if (G.phase === 'dying') {
     if (G.phaseT >= DYING_TIME) loseLife();
   } else if (G.phase === 'clear') {
@@ -573,6 +590,7 @@ function eatDotAt(c, r) {
     for (const m of G.monkeys) {
       if (m.state !== 'out') continue;
       m.fright = true;
+      if (m.human) continue; // a person turns the monkey round, not the game
       m.dir = opposite(m.dir);
       m.decided = null;
     }
@@ -741,7 +759,7 @@ function updateMonkeys(h) {
         m.decided = null;
       }
     } else if (m.state === 'out') {
-      if (m.human) updateMover(m, monkeySpeed(m) * h);
+      if (m.human) updateMover(m, monkeySpeed(m), h);
       else advance(m, monkeySpeed(m) * h, (e, tx, ty) => monkeyChoose(m, tx, ty), true);
     } else if (m.state === 'eyes') {
       advance(m, monkeySpeed(m) * h, (e, tx, ty) => eyesChoose(m, tx, ty), true);
@@ -782,6 +800,7 @@ function collisions() {
       m.decided = null;
       emit('eatMonkey');
     } else {
+      if (G.duel) G.duel.catches++;
       emit('caught');
       setPhase('dying');
       return;
@@ -799,6 +818,12 @@ function loseLife() {
   }
   G.lives = 0;
   saveHigh();
+  if (G.mode === 'duel') {
+    G.duel.winner = G.duel.monkeyPlayer;
+    setPhase('duelover');
+    emit('duelOver');
+    return;
+  }
   setPhase('over');
   emit('gameOver');
 }

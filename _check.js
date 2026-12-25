@@ -730,6 +730,131 @@ test('P pauses and starts the game again', () => {
   ok(h.G.cow.x < x, 'the cow did not move after the pause');
 });
 
+// ---- Step 6: the duel ----
+function duel(seed) {
+  const h = fresh().hooks;
+  h.newGame('duel', seed);
+  h.startNow();
+  return h;
+}
+function seedWithCow(player) {
+  for (let s = 1; s < 500; s++) if (duel(s).G.duel.cowPlayer === player) return s;
+  throw new Error('no seed gives the cow to player ' + player);
+}
+
+test('a duel has one cow and one monkey', () => {
+  const h = duel(1);
+  eq(h.G.mode, 'duel', 'mode');
+  eq(h.G.monkeys.length, 1, 'monkeys');
+  eq(h.G.monkeys[0].human, true, 'the monkey is played by a person');
+  eq(h.G.duel.cowPlayer + h.G.duel.monkeyPlayer, 3, 'the two players');
+});
+
+test('the roles are random', () => {
+  let p1 = 0;
+  for (let s = 1; s <= 200; s++) if (duel(s).G.duel.cowPlayer === 1) p1++;
+  ok(p1 > 80 && p1 < 120, 'player 1 is the cow ' + p1 + ' times in 200 games');
+});
+
+test('each player steers its own character', () => {
+  for (const cowPlayer of [1, 2]) {
+    const h = duel(seedWithCow(cowPlayer));
+    h.key('KeyA', true); // player 1 wants left
+    h.step(1 / 60);
+    h.key('ArrowRight', true); // player 2 wants right
+    h.step(1 / 60);
+    eq(h.G.cow.dir, cowPlayer === 1 ? h.DIRS.left : h.DIRS.right, 'cow direction, cow player ' + cowPlayer);
+    eq(h.G.monkeys[0].dir, cowPlayer === 1 ? h.DIRS.right : h.DIRS.left, 'monkey direction, cow player ' + cowPlayer);
+  }
+});
+
+test('the monkey of a duel can turn round at once', () => {
+  const h = duel(1);
+  parkCow(h);
+  const m = h.G.monkeys[0];
+  put(h, m, 5.5, 5.5, 'right');
+  m.want = h.DIRS.right;
+  run(h, 0.2);
+  const x = m.x;
+  m.want = h.DIRS.left;
+  h.step(1 / 60);
+  eq(m.dir, h.DIRS.left, 'direction');
+  ok(m.x < x, 'the monkey is still moving right');
+});
+
+test('the monkey of a duel cannot enter the ghost house', () => {
+  const h = duel(1);
+  parkCow(h);
+  const m = h.G.monkeys[0];
+  put(h, m, 12.5, 11.5, 'down');
+  m.want = h.DIRS.down;
+  run(h, 0.5);
+  eq(m.y, 11.5, 'y');
+  eq(m.x, 12.5, 'x');
+});
+
+test('the monkey of a duel moves at the set speed', () => {
+  const h = duel(1);
+  parkCow(h);
+  const m = h.G.monkeys[0];
+  put(h, m, 1.5, 5.5, 'right');
+  m.want = h.DIRS.right;
+  run(h, 0.1);
+  near(m.x, 1.5 + 8.48 * 0.1, 0.005, 'x'); // 8 tiles per second times 1.06 on Medium
+});
+
+test('the cow wins the duel when it eats every dot', () => {
+  const h = duel(1);
+  parkCow(h);
+  h.eatDots(243);
+  let i = -1;
+  for (let k = 0; k < h.G.dots.length; k++) if (h.G.dots[k]) i = k;
+  place(h, (i % 28) + 0.5, Math.floor(i / 28) + 0.5, 'left');
+  h.step(1 / 60);
+  eq(h.G.phase, 'duelover', 'phase');
+  eq(h.G.duel.winner, h.G.duel.cowPlayer, 'winner');
+  run(h, 3);
+  eq(h.G.phase, 'duelover', 'phase after 3 seconds');
+  eq(h.G.level, 1, 'level');
+});
+
+test('the monkey wins the duel after three catches', () => {
+  const h = duel(1);
+  for (let i = 0; i < 3; i++) { catchCow(h); run(h, 1.7); if (i < 2) run(h, 2.5); }
+  eq(h.G.phase, 'duelover', 'phase');
+  eq(h.G.duel.winner, h.G.duel.monkeyPlayer, 'winner');
+  eq(h.G.duel.catches, 3, 'catches');
+});
+
+test('a rematch starts a new duel', () => {
+  const h = duel(1);
+  for (let i = 0; i < 3; i++) { catchCow(h); run(h, 1.7); if (i < 2) run(h, 2.5); }
+  h.key('Space', true);
+  eq(h.G.phase, 'ready', 'phase');
+  eq(h.G.mode, 'duel', 'mode');
+  eq(h.G.lives, 3, 'lives');
+  eq(h.G.dotsLeft, 244, 'dots');
+  ok(h.G.duel.cowPlayer === 1 || h.G.duel.cowPlayer === 2, 'cow player');
+  eq(h.G.duel.winner, null, 'winner');
+});
+
+test('the cow of a duel can eat a frightened monkey', () => {
+  const h = duel(1);
+  parkCow(h);
+  h.eatPellet();
+  const m = h.G.monkeys[0];
+  ok(m.fright, 'the monkey is not frightened');
+  place(h, 13.5, 23.5, 'left');
+  put(h, m, 13.0, 23.5, 'right');
+  const before = h.G.score;
+  h.step(1 / 60);
+  eq(h.G.score - before, 200, 'score');
+  eq(m.state, 'eyes', 'state');
+  parkCow(h);
+  run(h, 5);
+  eq(m.state, 'out', 'the monkey is not back in the maze');
+});
+
 // ---- The report ----
 const filter = process.argv[2];
 let failed = 0;
