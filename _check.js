@@ -601,6 +601,135 @@ test('a monkey never turns round on its own and stays in the corridors', () => {
   }
 });
 
+// ---- Step 5: lives, levels, game over, high score and difficulty ----
+function catchCow(h) {
+  place(h, 13.5, 23.5, 'left');
+  const m = h.G.monkeys[0];
+  put(h, m, 13.0, 23.5, 'right');
+  m.fright = false;
+  h.step(1 / 60);
+}
+
+test('the game waits on the title screen until a key starts it', () => {
+  const h = fresh().hooks;
+  eq(h.G.phase, 'title', 'phase at load');
+  h.key('Space', true);
+  eq(h.G.phase, 'ready', 'phase after Space');
+  eq(h.G.score, 0, 'score');
+  eq(h.G.lives, 3, 'lives');
+});
+
+test('a caught cow loses a life and the game goes on', () => {
+  const h = withMonkeys();
+  catchCow(h);
+  eq(h.G.phase, 'dying', 'phase');
+  run(h, 1.7);
+  eq(h.G.lives, 2, 'lives');
+  eq(h.G.phase, 'ready', 'phase');
+  eq(h.G.cow.x, 13.5, 'cow x');
+  eq(h.G.cow.y, 23.5, 'cow y');
+  eq(h.G.monkeys[2].state, 'house', 'Inky state');
+});
+
+test('the third catch ends the game', () => {
+  const h = withMonkeys();
+  for (let i = 0; i < 3; i++) {
+    catchCow(h);
+    run(h, 1.7);
+    if (i < 2) {
+      eq(h.G.phase, 'ready', 'phase after catch ' + (i + 1));
+      run(h, 2.5);
+    }
+  }
+  eq(h.G.lives, 0, 'lives');
+  eq(h.G.phase, 'over', 'phase');
+});
+
+test('a new game starts after game over', () => {
+  const h = withMonkeys();
+  for (let i = 0; i < 3; i++) { catchCow(h); run(h, 1.7); if (i < 2) run(h, 2.5); }
+  h.addScore(500);
+  h.key('Enter', true);
+  eq(h.G.phase, 'ready', 'phase');
+  eq(h.G.score, 0, 'score');
+  eq(h.G.lives, 3, 'lives');
+  eq(h.G.level, 1, 'level');
+  eq(h.G.dotsLeft, 244, 'dots');
+});
+
+test('a cleared level starts the next level', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  h.eatDots(243);
+  let i = -1;
+  for (let k = 0; k < h.G.dots.length; k++) if (h.G.dots[k]) i = k;
+  place(h, (i % 28) + 0.5, Math.floor(i / 28) + 0.5, 'left');
+  h.step(1 / 60);
+  eq(h.G.phase, 'clear', 'phase');
+  run(h, 2.3);
+  eq(h.G.level, 2, 'level');
+  eq(h.G.phase, 'ready', 'phase');
+  eq(h.G.dotsLeft, 244, 'dots');
+  eq(h.G.cow.x, 13.5, 'cow x');
+});
+
+test('the monkeys get faster on the next level', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  h.G.level = 2;
+  put(h, h.G.monkeys[0], 1.5, 5.5, 'right');
+  h.G.modeIndex = 1;
+  run(h, 0.1); // short, so the monkey does not reach the next tile centre
+  near(h.G.monkeys[0].x, 1.5 + 7.8 * 0.1, 0.005, 'x'); // 78 per cent of 10 tiles per second
+});
+
+test('the difficulty sets the monkey speed', () => {
+  for (const [name, speed] of [['easy', 6.375], ['medium', 7.5], ['hard', 8.25], ['pro', 9.375]]) {
+    const h = withMonkeys();
+    parkCow(h);
+    h.setDifficulty(name);
+    put(h, h.G.monkeys[0], 1.5, 5.5, 'right');
+    h.G.modeIndex = 1;
+    run(h, 0.1);
+    near(h.G.monkeys[0].x, 1.5 + speed * 0.1, 0.005, name);
+  }
+});
+
+test('the fright time is shorter on later levels', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  h.G.level = 5;
+  h.eatPellet();
+  near(h.G.frightT, 3, 0.01, 'fright time');
+});
+
+test('the high score is saved in the browser', () => {
+  const b = fresh();
+  const h = b.hooks;
+  h.newGame('solo', 5);
+  h.startNow();
+  h.addScore(5000);
+  eq(h.G.high, 5000, 'high score in the game');
+  for (let i = 0; i < 3; i++) { catchCow(h); run(h, 1.7); if (i < 2) run(h, 2.5); }
+  eq(h.G.phase, 'over', 'phase');
+  ok(h.G.high >= 5000, 'the high score in the game is ' + h.G.high); // the cow walks on its own between catches and eats a few dots
+  eq(b.store['vinecow.high'], String(h.G.high), 'saved value');
+  eq(fresh().hooks.G.high, h.G.high, 'high score in a new visit');
+});
+
+test('P pauses and starts the game again', () => {
+  const h = playing();
+  h.key('KeyA', true);
+  run(h, 0.2);
+  const x = h.G.cow.x;
+  h.key('KeyP', true);
+  run(h, 0.5);
+  eq(h.G.cow.x, x, 'the cow moved while paused');
+  h.key('KeyP', true);
+  run(h, 0.2);
+  ok(h.G.cow.x < x, 'the cow did not move after the pause');
+});
+
 // ---- The report ----
 const filter = process.argv[2];
 let failed = 0;

@@ -345,6 +345,9 @@ const FRUIT_POINTS = [100, 300, 500, 700, 1000, 2000, 3000, 5000];
 const FRUIT_TIME = 9.5;
 const FRUIT_SPOT = { x: 14, y: 17.5 };
 const EXTRA_LIFE = 10000;
+const DYING_TIME = 1.6;
+const CLEAR_TIME = 2.2;
+const HIGH_KEY = 'vinecow.high';
 const G = {
   mode: 'solo',
   phase: 'title',
@@ -465,8 +468,17 @@ const KEY_DIR = {
   ArrowUp: 'up', ArrowLeft: 'left', ArrowDown: 'down', ArrowRight: 'right'
 };
 function onKey(code, down) {
+  if (!down) return;
+  if (code === 'Space' || code === 'Enter') {
+    if (G.phase === 'title' || G.phase === 'over' || G.phase === 'duelover') newGame(G.mode);
+    return;
+  }
+  if (code === 'KeyP') {
+    if (G.phase === 'play' || G.phase === 'ready') G.paused = !G.paused;
+    return;
+  }
   const name = KEY_DIR[code];
-  if (!name || !down || !G.cow) return;
+  if (!name || !G.cow) return;
   G.cow.want = DIRS[name];
 }
 
@@ -492,6 +504,10 @@ function tick(h) {
     }
     updateWave(h);
     if (G.dotsLeft === 0 && G.phase === 'play') setPhase('clear');
+  } else if (G.phase === 'dying') {
+    if (G.phaseT >= DYING_TIME) loseLife();
+  } else if (G.phase === 'clear') {
+    if (G.phaseT >= CLEAR_TIME) nextLevel();
   }
 }
 function step(dt) {
@@ -505,9 +521,11 @@ function step(dt) {
 }
 
 // ---- For the test tool ----
+loadHigh();
 globalThis.__hooks = {
   MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
-  G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots, eatPellet, monkeyTarget, wave
+  G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots, eatPellet, monkeyTarget, wave,
+  addScore, setDifficulty
 };
 
 // ---- Dots, power pellets, fruit and score ----
@@ -532,7 +550,14 @@ function frightTime() { return Math.max(1.5, 7 - (G.level - 1)); }
 function addScore(n) {
   const before = G.score;
   G.score += n;
+  if (G.score > G.high) G.high = G.score;
   if (Math.floor(before / EXTRA_LIFE) < Math.floor(G.score / EXTRA_LIFE)) { G.lives++; emit('extra'); }
+}
+function loadHigh() {
+  try { G.high = Number(localStorage.getItem(HIGH_KEY)) || 0; } catch (e) { G.high = 0; }
+}
+function saveHigh() {
+  try { localStorage.setItem(HIGH_KEY, String(G.high)); } catch (e) { /* the browser may refuse storage, then the score lasts until the tab closes */ }
 }
 function eatDotAt(c, r) {
   const i = r * COLS + c;
@@ -763,6 +788,28 @@ function collisions() {
     }
   }
 }
+
+// ---- Lives, levels and difficulty ----
+function loseLife() {
+  G.lives--;
+  if (G.lives > 0) {
+    resetPositions();
+    setPhase('ready');
+    return;
+  }
+  G.lives = 0;
+  saveHigh();
+  setPhase('over');
+  emit('gameOver');
+}
+function nextLevel() {
+  G.level++;
+  saveHigh();
+  resetDots();
+  resetPositions();
+  setPhase('ready');
+}
+function setDifficulty(name) { if (DIFFICULTY[name]) G.difficulty = name; }
 
 //@@NEXT@@
 </script>
