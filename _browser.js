@@ -1,6 +1,9 @@
 // Plays pacman.html in headless Google Chrome and saves pictures of it.
-// Usage: node _browser.js [name ...] [--out=dir] [--file=path] [--scale=3] [--page] [--perf] [--keys]
+// Usage: node _browser.js [name ...] [--out=dir] [--file=path] [--url=address] [--scale=3] [--dsf=2] [--page]
+//        [--keys] [--perf] [--sound] [--spotify] [--eval=file.js]
 // The game clock is under the control of the tool, so every picture is the same on every run.
+// --keys sends real keys, --perf measures the cost of a frame, --sound tests the sound effects,
+// --spotify tests the music panel, --dsf=2 uses the real pixel ratio of the screen instead of an emulated one.
 'use strict';
 const fs = require('fs');
 const os = require('os');
@@ -15,7 +18,8 @@ const wanted = argv.filter(a => !a.startsWith('--'));
 const outDir = flag('out') || path.join(__dirname, 'chrome');
 const file = flag('file') || path.join(__dirname, 'pacman.html');
 const SCALE = Number(flag('scale') || 3); // the pixel ratio of the pictures
-const REAL_DSF = flag('dsf'); // --dsf=2 uses the real pixel ratio of the screen instead of an emulated one
+// --dsf=2 uses the real pixel ratio of the screen instead of an emulated one. An emulated pixel ratio makes the page in the Spotify frame too narrow, so the music test uses the real one.
+const REAL_DSF = flag('dsf') || (has('spotify') && !flag('scale') ? '2' : null);
 const url = flag('url') || 'file://' + file.split(path.sep).map(encodeURIComponent).join('/');
 
 // ---- The page is loaded with its own frame clock, so the tool can step it ----

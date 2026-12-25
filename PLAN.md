@@ -29,4 +29,4 @@ The tests drive the game only through these seams.
 11. Soak test. Test: long random runs end without a stuck state.
 12. README. Test: a reader finds how to play, the rules and the files.
 13. Finder app. Test: the launcher finds `pacman.html` next to the app, and the system knows the app.
-14. Final checks. Test: `node _check.js` passes, and `node _browser.js --keys --perf --sound --spotify --dsf=2` passes in Google Chrome.
+14. Final checks. Test: `node _check.js` passes, and `node _browser.js --keys --perf --sound --spotify` passes in Google Chrome.
