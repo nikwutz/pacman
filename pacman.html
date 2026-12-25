@@ -370,6 +370,7 @@ const G = {
   frightChain: 0,
   events: [],
   difficulty: 'medium',
+  dotsVersion: 0, // goes up every time a dot changes, so the dot layer can be drawn again
   modeIndex: 0, // the place in the scatter and chase sequence
   modeT: 0,
   roundT: 0 // seconds of play since the cow and the monkeys were last put back
@@ -466,7 +467,13 @@ function updateMover(e, speed, h) {
   }
   advance(e, speed * h, moverChoose);
 }
-function updateCow(h) { updateMover(G.cow, cowSpeed(), h); }
+function updateCow(h) {
+  const cow = G.cow;
+  const x0 = cow.x, y0 = cow.y;
+  updateMover(cow, cowSpeed(), h);
+  const moved = Math.hypot(cow.x - x0, cow.y - y0);
+  if (moved < 2) cow.chomp += moved * 1.2; // the jaw opens and closes as the cow moves
+}
 
 // ---- Keys ----
 const KEY_DIR = {
@@ -542,7 +549,8 @@ loadHigh();
 globalThis.__hooks = {
   MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
   G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots, eatPellet, monkeyTarget, wave,
-  addScore, setDifficulty
+  addScore, setDifficulty, draw, handleEvents,
+  setBlurScale(k) { BLUR = k; buildBoard(); dotsShown = -1; }
 };
 
 // ---- Dots, power pellets, fruit and score ----
@@ -554,6 +562,7 @@ function resetDots() {
     if (ch === '.' || ch === 'o') { G.dots[r * COLS + c] = ch === 'o' ? 2 : 1; G.dotsLeft++; }
   }
   G.dotsEaten = 0;
+  G.dotsVersion++;
   G.fruit = null;
   G.fruitCount = 0;
   G.frightT = 0;
@@ -583,6 +592,7 @@ function eatDotAt(c, r) {
   G.dots[i] = 0;
   G.dotsLeft--;
   G.dotsEaten++;
+  G.dotsVersion++;
   if (d === 2) {
     addScore(50);
     G.frightT = frightTime();
@@ -664,7 +674,7 @@ function makeMonkeys() {
   }));
 }
 function resetPositions() {
-  G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false };
+  G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false, chomp: 0 };
   G.monkeys = makeMonkeys();
   if (G.mode === 'duel') { G.monkeys = [G.monkeys[0]]; G.monkeys[0].human = true; }
   G.modeIndex = 0;
@@ -836,7 +846,698 @@ function nextLevel() {
 }
 function setDifficulty(name) { if (DIFFICULTY[name]) G.difficulty = name; }
 
+// ---- The picture ----
+const DPR = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+let BLUR = DPR; // a glow of b units is drawn with a blur of b * BLUR pixels
+function glow(b) { return b * BLUR; }
+const TAU = Math.PI * 2;
+const X = x => OX + x * T, Y = y => OY + y * T; // tile units to canvas units
+const COL = {
+  floor: '#04050d',
+  wallFill: '#080c20',
+  wall: '#3b6cff',
+  wallCore: '#c3d4ff',
+  door: '#ff8fe0',
+  doorCore: '#ffd9f6',
+  dot: '#ffe8c4',
+  pellet: '#ffd9c8',
+  text: '#ffffff',
+  ready: '#ffd21f',
+  over: '#ff4b4b'
+};
+
+function fitCanvas() {
+  canvas.width = Math.round(W * DPR);
+  canvas.height = Math.round(H * DPR);
+}
+fitCanvas();
+
+function disc(c, x, y, r) { c.moveTo(x + r, y); c.arc(x, y, r, 0, TAU); }
+
+// The outline of the walls, as smooth rounded loops
+const INSET = 6, R_OUT = 5.5, R_IN = 4, R_DOOR = 2, R_FIELD = 14;
+const WALL_LOOPS = traceLoops();
+function corners(loop) {
+  const out = [];
+  const n = loop.length;
+  for (let i = 0; i < n; i++) {
+    const a = loop[(i + n - 1) % n], b = loop[i], c = loop[(i + 1) % n];
+    const d1x = b[0] - a[0], d1y = b[1] - a[1], d2x = c[0] - b[0], d2y = c[1] - b[1];
+    if (d1x * d2y - d1y * d2x !== 0) out.push(b);
+  }
+  return out;
+}
+function wallPath(c) {
+  c.beginPath();
+  for (const raw of WALL_LOOPS) {
+    const tiles = corners(raw);
+    const pts = tiles.map(p => [X(p[0]), Y(p[1])]);
+    const n = pts.length;
+    const P = [], A = [], B = [], rad = [];
+    for (let i = 0; i < n; i++) {
+      const a = pts[(i + n - 1) % n], b = pts[i], d = pts[(i + 1) % n];
+      const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]), l2 = Math.hypot(d[0] - b[0], d[1] - b[1]);
+      const d1 = [(b[0] - a[0]) / l1, (b[1] - a[1]) / l1], d2 = [(d[0] - b[0]) / l2, (d[1] - b[1]) / l2];
+      const n1 = [-d1[1], d1[0]], n2 = [-d2[1], d2[0]]; // the wall is on the right of the direction
+      const cross = d1[0] * d2[1] - d1[1] * d2[0];
+      const tb = tiles[i];
+      const fieldCorner = (tb[0] === 0 || tb[0] === COLS) && (tb[1] === 0 || tb[1] === ROWS);
+      const doorEnd = (tb[0] === 13 || tb[0] === 15) && (tb[1] === 12 || tb[1] === 13);
+      const rr = cross > 0 ? (fieldCorner ? R_FIELD : doorEnd ? R_DOOR : R_OUT) : R_IN;
+      const px = b[0] + INSET * (n1[0] + n2[0]), py = b[1] + INSET * (n1[1] + n2[1]);
+      P.push([px, py]);
+      A.push([px - rr * d1[0], py - rr * d1[1]]);
+      B.push([px + rr * d2[0], py + rr * d2[1]]);
+      rad.push(rr);
+    }
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      const len = Math.hypot(P[j][0] - P[i][0], P[j][1] - P[i][1]);
+      if (len < rad[i] + rad[j] - 0.001) throw new Error('a wall edge is too short for its corners: ' + len);
+    }
+    c.moveTo(A[0][0], A[0][1]);
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      c.quadraticCurveTo(P[i][0], P[i][1], B[i][0], B[i][1]);
+      c.lineTo(A[j][0], A[j][1]);
+    }
+    c.closePath();
+  }
+}
+
+// The walls and the dots do not change every frame, so they are drawn once on helper canvases
+function makeLayer() {
+  const el = document.createElement('canvas');
+  return { el, ctx: el.getContext('2d') };
+}
+function sizeLayer(layer) {
+  layer.el.width = canvas.width;
+  layer.el.height = canvas.height;
+  layer.ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+const boardLayer = makeLayer();
+const dotsLayer = makeLayer();
+let dotsShown = -1;
+
+function buildBoard() {
+  sizeLayer(boardLayer);
+  const c = boardLayer.ctx;
+  c.fillStyle = COL.floor;
+  c.fillRect(0, 0, W, H);
+  wallPath(c);
+  c.fillStyle = COL.wallFill;
+  c.fill();
+  c.lineJoin = 'round';
+  c.lineCap = 'round';
+  wallPath(c);
+  c.strokeStyle = COL.wall;
+  c.lineWidth = 3;
+  c.shadowColor = 'rgba(59,108,255,0.5)';
+  c.shadowBlur = glow(5);
+  c.stroke();
+  c.shadowBlur = 0;
+  c.shadowColor = 'rgba(0,0,0,0)';
+  wallPath(c);
+  c.strokeStyle = COL.wallCore;
+  c.lineWidth = 1.1;
+  c.stroke();
+  // the door of the ghost house
+  c.strokeStyle = COL.door;
+  c.lineWidth = 3;
+  c.shadowColor = 'rgba(255,120,220,0.5)';
+  c.shadowBlur = glow(5);
+  c.beginPath();
+  c.moveTo(X(13) - 4.5, Y(12.5));
+  c.lineTo(X(15) + 4.5, Y(12.5));
+  c.stroke();
+  c.shadowBlur = 0;
+  c.shadowColor = 'rgba(0,0,0,0)';
+  c.strokeStyle = COL.doorCore;
+  c.lineWidth = 1.1;
+  c.stroke();
+}
+function dotAt(c, r) {
+  if (G.dots) return G.dots[r * COLS + c];
+  return MAP[r][c] === '.' ? 1 : MAP[r][c] === 'o' ? 2 : 0;
+}
+function buildDots() {
+  sizeLayer(dotsLayer);
+  const c = dotsLayer.ctx;
+  c.clearRect(0, 0, W, H);
+  c.fillStyle = COL.dot;
+  c.shadowColor = 'rgba(255,220,170,0.3)';
+  c.shadowBlur = glow(3);
+  c.beginPath();
+  for (let r = 0; r < ROWS; r++) for (let col = 0; col < COLS; col++) {
+    if (dotAt(col, r) === 1) disc(c, X(col + 0.5), Y(r + 0.5), 3);
+  }
+  c.fill();
+  c.shadowBlur = 0;
+  c.shadowColor = 'rgba(0,0,0,0)';
+}
+buildBoard();
+
+// ---- Power pellets and fruit ----
+function drawPellets(t) {
+  const pulse = 6.6 + Math.sin(t * 6) * 0.9;
+  ctx.fillStyle = COL.pellet;
+  ctx.shadowColor = 'rgba(255,170,140,0.75)';
+  ctx.shadowBlur = glow(10);
+  for (let r = 0; r < ROWS; r++) for (let col = 0; col < COLS; col++) {
+    if (dotAt(col, r) !== 2) continue;
+    ctx.beginPath();
+    disc(ctx, X(col + 0.5), Y(r + 0.5), pulse);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'rgba(0,0,0,0)';
+}
+
+const FRUIT_KINDS = ['cherry', 'strawberry', 'orange', 'apple', 'melon'];
+function fruitKind(level) { return FRUIT_KINDS[Math.min(level, FRUIT_KINDS.length) - 1]; }
+
+function berry(x, y, r, light, mid, dark) {
+  const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+  g.addColorStop(0, light);
+  g.addColorStop(0.45, mid);
+  g.addColorStop(1, dark);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  disc(ctx, x, y, r);
+  ctx.fill();
+}
+function drawCherry(x, y, s) {
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#8fd14f';
+  ctx.lineWidth = s * 0.09;
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.26, y + s * 0.1);
+  ctx.quadraticCurveTo(x - s * 0.12, y - s * 0.3, x + s * 0.16, y - s * 0.46);
+  ctx.moveTo(x + s * 0.28, y + s * 0.18);
+  ctx.quadraticCurveTo(x + s * 0.3, y - s * 0.18, x + s * 0.16, y - s * 0.46);
+  ctx.stroke();
+  for (const [bx, by] of [[x - s * 0.26, y + s * 0.2], [x + s * 0.26, y + s * 0.28]]) {
+    berry(bx, by, s * 0.24, '#ff8f8f', '#e8152c', '#9c0a1c');
+  }
+}
+function drawStrawberry(x, y, s) {
+  ctx.fillStyle = '#e8152c';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.34, y - s * 0.18);
+  ctx.quadraticCurveTo(x, y - s * 0.42, x + s * 0.34, y - s * 0.18);
+  ctx.quadraticCurveTo(x + s * 0.36, y + s * 0.22, x, y + s * 0.48);
+  ctx.quadraticCurveTo(x - s * 0.36, y + s * 0.22, x - s * 0.34, y - s * 0.18);
+  ctx.fill();
+  ctx.fillStyle = '#ffd9a0';
+  for (const [dx, dy] of [[-0.16, -0.06], [0.1, -0.1], [0, 0.12], [-0.12, 0.2], [0.16, 0.16]]) {
+    ctx.beginPath();
+    disc(ctx, x + dx * s, y + dy * s, s * 0.035);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#62c44c';
+  ctx.beginPath();
+  ctx.moveTo(x - s * 0.3, y - s * 0.3);
+  ctx.quadraticCurveTo(x - s * 0.1, y - s * 0.18, x, y - s * 0.3);
+  ctx.quadraticCurveTo(x + s * 0.1, y - s * 0.18, x + s * 0.3, y - s * 0.3);
+  ctx.quadraticCurveTo(x, y - s * 0.5, x - s * 0.3, y - s * 0.3);
+  ctx.fill();
+}
+function drawOrange(x, y, s) {
+  berry(x, y + s * 0.04, s * 0.36, '#ffd08a', '#ff9a1f', '#c9640a');
+  ctx.fillStyle = '#62c44c';
+  ctx.beginPath();
+  ctx.ellipse(x + s * 0.12, y - s * 0.36, s * 0.16, s * 0.07, -0.5, 0, TAU);
+  ctx.fill();
+}
+function drawApple(x, y, s) {
+  berry(x - s * 0.12, y + s * 0.06, s * 0.27, '#ff9a9a', '#e0202c', '#8f0f1a');
+  berry(x + s * 0.12, y + s * 0.06, s * 0.27, '#ff9a9a', '#e0202c', '#8f0f1a');
+  ctx.strokeStyle = '#8a5a33';
+  ctx.lineWidth = s * 0.07;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x, y - s * 0.12);
+  ctx.lineTo(x + s * 0.04, y - s * 0.4);
+  ctx.stroke();
+}
+function drawMelon(x, y, s) {
+  berry(x, y + s * 0.04, s * 0.38, '#d8ffb0', '#58b947', '#1f6a2a');
+  ctx.strokeStyle = '#1f6a2a';
+  ctx.lineWidth = s * 0.05;
+  for (const k of [-0.2, 0, 0.2]) {
+    ctx.beginPath();
+    ctx.moveTo(x + k * s, y - s * 0.3);
+    ctx.quadraticCurveTo(x + k * s * 1.6, y + s * 0.04, x + k * s, y + s * 0.38);
+    ctx.stroke();
+  }
+}
+function drawFruit(kind, x, y, s) {
+  if (kind === 'strawberry') drawStrawberry(x, y, s);
+  else if (kind === 'orange') drawOrange(x, y, s);
+  else if (kind === 'apple') drawApple(x, y, s);
+  else if (kind === 'melon') drawMelon(x, y, s);
+  else drawCherry(x, y, s);
+}
+
+// ---- The cow of vines ----
+// The cow is drawn facing right and then turned to the way it moves.
+function leaf(x, y, angle, len, wid, fill, vein) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.quadraticCurveTo(len * 0.5, -wid, len, 0);
+  ctx.quadraticCurveTo(len * 0.5, wid, 0, 0);
+  ctx.fill();
+  ctx.strokeStyle = vein;
+  ctx.lineWidth = 0.7;
+  ctx.beginPath();
+  ctx.moveTo(len * 0.15, 0);
+  ctx.lineTo(len * 0.85, 0);
+  ctx.stroke();
+  ctx.restore();
+}
+function cowBody(R, mouth) {
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.arc(0, 0, R, mouth, TAU - mouth);
+  ctx.closePath();
+}
+function drawCow(x, y, s, d, mouth) {
+  const R = s * 0.41;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.atan2(d.y, d.x));
+  // ears, horns and leaves sit behind the body
+  for (const sgn of [-1, 1]) {
+    const ear = 1.75 * sgn, horn = 2.3 * sgn, back = 2.9 * sgn;
+    leaf(Math.cos(ear) * (R - 1.5), Math.sin(ear) * (R - 1.5), ear, s * 0.2, s * 0.085, '#7fd65a', '#2c7a32');
+    ctx.strokeStyle = '#fff3cf';
+    ctx.lineWidth = s * 0.1;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(horn) * (R - 1.5), Math.sin(horn) * (R - 1.5));
+    ctx.lineTo(Math.cos(horn - 0.3 * sgn) * (R + s * 0.1), Math.sin(horn - 0.3 * sgn) * (R + s * 0.1));
+    ctx.stroke();
+    leaf(Math.cos(back) * (R - 1.5), Math.sin(back) * (R - 1.5), back, s * 0.17, s * 0.075, '#9be870', '#2c7a32');
+  }
+  // the body
+  cowBody(R, mouth);
+  const g = ctx.createRadialGradient(-R * 0.25, -R * 0.3, R * 0.1, 0, 0, R);
+  g.addColorStop(0, '#c4f79c');
+  g.addColorStop(0.55, '#5cbd4a');
+  g.addColorStop(1, '#2c7a32');
+  ctx.fillStyle = g;
+  ctx.shadowColor = 'rgba(120,255,120,0.35)';
+  ctx.shadowBlur = glow(4);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'rgba(0,0,0,0)';
+  // the vines inside the body
+  ctx.save();
+  cowBody(R, mouth);
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(226,255,196,0.9)';
+  ctx.lineWidth = s * 0.045;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-R, -R * 0.35);
+  ctx.quadraticCurveTo(-R * 0.2, -R * 0.95, R * 0.8, -R * 0.4);
+  ctx.moveTo(-R * 0.95, R * 0.5);
+  ctx.quadraticCurveTo(-R * 0.1, R * 0.05, R * 0.85, R * 0.6);
+  ctx.moveTo(-R * 0.5, -R);
+  ctx.quadraticCurveTo(-R * 0.3, 0, -R * 0.55, R);
+  ctx.stroke();
+  ctx.restore();
+  cowBody(R, mouth);
+  ctx.strokeStyle = '#1c5a26';
+  ctx.lineWidth = s * 0.045;
+  ctx.stroke();
+  // the pink lips along the mouth
+  ctx.strokeStyle = '#ff9fbd';
+  ctx.lineWidth = s * 0.09;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const sgn of [-1, 1]) {
+    const a = mouth * sgn;
+    ctx.moveTo(Math.cos(a) * R * 0.42, Math.sin(a) * R * 0.42);
+    ctx.lineTo(Math.cos(a) * (R - 1), Math.sin(a) * (R - 1));
+  }
+  ctx.stroke();
+  // the eyes
+  for (const sgn of [-1, 1]) {
+    const ex = Math.cos(0.8 * sgn) * R * 0.48, ey = Math.sin(0.8 * sgn) * R * 0.48;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, s * 0.09, s * 0.11, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#10240f';
+    ctx.beginPath();
+    disc(ctx, ex + s * 0.03, ey, s * 0.05);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ---- The flaming monkeys ----
+const FLAME = {
+  red: { outer: '#ff3b2b', inner: '#ffd23a', name: '#ff6a5a' },
+  pink: { outer: '#ff6fc0', inner: '#ffe1f2', name: '#ff9bd2' },
+  cyan: { outer: '#18c8ff', inner: '#d6fbff', name: '#5fdcff' },
+  orange: { outer: '#ff8a14', inner: '#ffe27a', name: '#ffb04a' }
+};
+// A drop of fire that starts at (x, y) and points along angle
+function flameTongue(x, y, angle, len, wid, color) {
+  const tx = x + Math.cos(angle) * len, ty = y + Math.sin(angle) * len;
+  const px = -Math.sin(angle), py = Math.cos(angle);
+  const mx = x + Math.cos(angle) * len * 0.55, my = y + Math.sin(angle) * len * 0.55;
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(x + px * wid, y + py * wid);
+  ctx.quadraticCurveTo(mx + px * wid * 1.1, my + py * wid * 1.1, tx, ty);
+  ctx.quadraticCurveTo(mx - px * wid * 1.1, my - py * wid * 1.1, x - px * wid, y - py * wid);
+  ctx.closePath();
+  ctx.fill();
+}
+function monkeyHead(fur, furDark, face, look, scared) {
+  for (const sgn of [-1, 1]) { // ears
+    ctx.fillStyle = furDark;
+    ctx.beginPath();
+    disc(ctx, sgn * 9.2, 2, 3.7);
+    ctx.fill();
+    ctx.fillStyle = face;
+    ctx.beginPath();
+    disc(ctx, sgn * 9.2, 2, 2);
+    ctx.fill();
+  }
+  const g = ctx.createLinearGradient(0, -7.5, 0, 11.5);
+  g.addColorStop(0, fur);
+  g.addColorStop(1, furDark);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  disc(ctx, 0, 2, 9.5);
+  ctx.fill();
+  ctx.fillStyle = face; // the pale face
+  ctx.beginPath();
+  ctx.ellipse(0, 4.6, 6.8, 5.6, 0, 0, TAU);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(-2.9, 0.2, 3, 3.4, 0, 0, TAU);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(2.9, 0.2, 3, 3.4, 0, 0, TAU);
+  ctx.fill();
+  for (const sgn of [-1, 1]) { // eyes
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    if (scared) disc(ctx, sgn * 3, 0.4, 1.7);
+    else ctx.ellipse(sgn * 3, 0.4, 2.3, 2.9, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#1a120a';
+    ctx.beginPath();
+    disc(ctx, sgn * 3 + look.x * 0.9, 0.4 + look.y * 0.9, scared ? 0.8 : 1.3);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#5e3a1e'; // nose
+  ctx.beginPath();
+  disc(ctx, -1.1, 4.6, 0.6);
+  disc(ctx, 1.1, 4.6, 0.6);
+  ctx.fill();
+  ctx.strokeStyle = '#5e3a1e';
+  ctx.lineWidth = 0.9;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  if (scared) {
+    ctx.moveTo(-3, 7.6);
+    ctx.lineTo(-1.5, 6.8);
+    ctx.lineTo(0, 7.6);
+    ctx.lineTo(1.5, 6.8);
+    ctx.lineTo(3, 7.6);
+  } else {
+    ctx.moveTo(-2.2, 7);
+    ctx.quadraticCurveTo(0, 8.6, 2.2, 7);
+  }
+  ctx.stroke();
+}
+function drawMonkey(m, x, y, s, t) {
+  const look = m.dir;
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s / 28, s / 28);
+  if (m.state === 'eyes' || m.state === 'eyesIn') { // only the eyes are left
+    for (const sgn of [-1, 1]) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(sgn * 3.4, 0, 3, 3.8, 0, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#1b2a9a';
+      ctx.beginPath();
+      disc(ctx, sgn * 3.4 + look.x * 1.2, look.y * 1.2, 1.6);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+  if (m.fright) { // blue and shivering, the flames are out
+    const flash = G.frightT < 2 && Math.floor(t * 5) % 2 === 0;
+    ctx.translate(Math.sin(t * 60) * 0.5, 0);
+    if (flash) monkeyHead('#e8eeff', '#b9c6ff', '#ffffff', look, true);
+    else monkeyHead('#2b4bff', '#1b2f9e', '#9bb4ff', look, true);
+    ctx.restore();
+    return;
+  }
+  const f = FLAME[m.flame];
+  const tongues = 7;
+  const shape = [];
+  for (let i = 0; i < tongues; i++) {
+    const a = -Math.PI * (0.08 + 0.84 * i / (tongues - 1)); // around the top of the head
+    shape.push([a, 1 + 0.22 * Math.sin(t * 11 + i * 2.3), 0.12 * Math.sin(t * 7 + i * 1.7)]);
+  }
+  ctx.shadowColor = f.outer;
+  ctx.shadowBlur = glow(5);
+  for (const [a, flick, sway] of shape) flameTongue(Math.cos(a) * 6, 2 + Math.sin(a) * 6, a + sway, 8.2 * flick, 3.4, f.outer);
+  ctx.shadowBlur = 0;
+  ctx.shadowColor = 'rgba(0,0,0,0)';
+  for (const [a, flick, sway] of shape) flameTongue(Math.cos(a) * 6, 2 + Math.sin(a) * 6, a + sway, 5 * flick, 2, f.inner);
+  monkeyHead('#8a5a33', '#5e3a1e', '#e8c39a', look, false);
+  ctx.restore();
+}
+
+// ---- The letters, drawn pixel by pixel ----
+const FONT = {
+  '0': '.###./#...#/#..##/#.#.#/##..#/#...#/.###.',
+  '1': '..#../.##../..#../..#../..#../..#../.###.',
+  '2': '.###./#...#/....#/...#./..#../.#.../#####',
+  '3': '.###./#...#/....#/..##./....#/#...#/.###.',
+  '4': '...#./..##./.#.#./#..#./#####/...#./...#.',
+  '5': '#####/#..../####./....#/....#/#...#/.###.',
+  '6': '..##./.#.../#..../####./#...#/#...#/.###.',
+  '7': '#####/....#/...#./..#../.#.../.#.../.#...',
+  '8': '.###./#...#/#...#/.###./#...#/#...#/.###.',
+  '9': '.###./#...#/#...#/.####/....#/...#./.##..',
+  'A': '.###./#...#/#...#/#####/#...#/#...#/#...#',
+  'B': '####./#...#/#...#/####./#...#/#...#/####.',
+  'C': '.###./#...#/#..../#..../#..../#...#/.###.',
+  'D': '####./#...#/#...#/#...#/#...#/#...#/####.',
+  'E': '#####/#..../#..../####./#..../#..../#####',
+  'F': '#####/#..../#..../####./#..../#..../#....',
+  'G': '.###./#...#/#..../#.###/#...#/#...#/.####',
+  'H': '#...#/#...#/#...#/#####/#...#/#...#/#...#',
+  'I': '.###./..#../..#../..#../..#../..#../.###.',
+  'J': '..###/...#./...#./...#./...#./#..#./.##..',
+  'K': '#...#/#..#./#.#../##.../#.#../#..#./#...#',
+  'L': '#..../#..../#..../#..../#..../#..../#####',
+  'M': '#...#/##.##/#.#.#/#.#.#/#...#/#...#/#...#',
+  'N': '#...#/##..#/#.#.#/#..##/#...#/#...#/#...#',
+  'O': '.###./#...#/#...#/#...#/#...#/#...#/.###.',
+  'P': '####./#...#/#...#/####./#..../#..../#....',
+  'Q': '.###./#...#/#...#/#...#/#.#.#/#..#./.##.#',
+  'R': '####./#...#/#...#/####./#.#../#..#./#...#',
+  'S': '.####/#..../#..../.###./....#/....#/####.',
+  'T': '#####/..#../..#../..#../..#../..#../..#..',
+  'U': '#...#/#...#/#...#/#...#/#...#/#...#/.###.',
+  'V': '#...#/#...#/#...#/#...#/#...#/.#.#./..#..',
+  'W': '#...#/#...#/#...#/#.#.#/#.#.#/##.##/#...#',
+  'X': '#...#/#...#/.#.#./..#../.#.#./#...#/#...#',
+  'Y': '#...#/#...#/.#.#./..#../..#../..#../..#..',
+  'Z': '#####/....#/...#./..#../.#.../#..../#####',
+  ' ': '...../...../...../...../...../...../.....',
+  '-': '...../...../...../#####/...../...../.....',
+  '!': '..#../..#../..#../..#../..#../...../..#..',
+  ':': '...../.##../.##../...../.##../.##../.....',
+  '.': '...../...../...../...../...../.##../.##..',
+  ',': '...../...../...../...../.##../..#../.#...'
+};
+function textWidth(str, s) { return str.length * 6 * s - s; }
+function text(str, x, y, s, color, align) {
+  const adv = 6 * s;
+  if (align === 'center') x -= textWidth(str, s) / 2;
+  else if (align === 'right') x -= textWidth(str, s);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < str.length; i++) {
+    const rows = (FONT[str[i]] || FONT[' ']).split('/');
+    for (let r = 0; r < 7; r++) for (let c = 0; c < 5; c++) {
+      if (rows[r][c] === '#') ctx.rect(x + i * adv + c * s, y + r * s, s, s);
+    }
+  }
+  ctx.fill();
+}
+
+// ---- The heads-up display and the screens ----
+function twoDigits(n) { return String(n).padStart(2, '0'); }
+function drawHud() {
+  text('1UP', 72, 20, 3, COL.text, 'left');
+  text(twoDigits(G.score), 72 + textWidth('1UP', 3) / 2, 50, 3, COL.text, 'center');
+  text('HIGH SCORE', W / 2, 20, 3, COL.text, 'center');
+  text(twoDigits(G.high), W / 2, 50, 3, COL.text, 'center');
+  if (G.phase === 'title') return;
+  if (G.mode === 'duel' && G.duel) {
+    const cowIsP1 = G.duel.cowPlayer === 1;
+    text('P1', 40, 854, 3, cowIsP1 ? '#8fe36a' : FLAME.red.name, 'left');
+    text(cowIsP1 ? 'COW' : 'MONKEY', 40 + textWidth('P1 ', 3), 854, 3, cowIsP1 ? '#8fe36a' : FLAME.red.name, 'left');
+    text('P2', 680 - textWidth(' MONKEY', 3), 854, 3, cowIsP1 ? FLAME.red.name : '#8fe36a', 'left');
+    text(cowIsP1 ? 'MONKEY' : 'COW', 680, 854, 3, cowIsP1 ? FLAME.red.name : '#8fe36a', 'right');
+    return;
+  }
+  for (let i = 0; i < Math.min(G.lives - 1, 5); i++) drawCow(80 + i * 32, 864, 22, DIRS.left, 0.45);
+  const shown = Math.min(G.level, FRUIT_KINDS.length);
+  for (let i = 0; i < shown; i++) drawFruit(FRUIT_KINDS[i], 664 - (shown - 1 - i) * 30, 862, 22);
+}
+function darkPanel(x, y, w, h) {
+  ctx.fillStyle = 'rgba(4,5,13,0.94)';
+  ctx.strokeStyle = 'rgba(59,108,255,0.7)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.rect(x, y, w, h);
+  ctx.fill();
+  ctx.stroke();
+}
+function drawTitle(t) {
+  darkPanel(120, 286, 480, 330);
+  text('VINE COW', W / 2, 310, 7, '#8fe36a', 'center');
+  text('AND THE FLAMING MONKEYS', W / 2, 378, 2, '#ff9d14', 'center');
+  drawCow(236, 462, 46, DIRS.right, 0.42);
+  const cast = ['red', 'pink', 'cyan', 'orange'];
+  for (let i = 0; i < 4; i++) drawMonkey({ flame: cast[i], dir: DIRS.left, state: 'out', fright: false }, 330 + i * 52, 462, 42, t);
+  if (Math.floor(t * 2) % 2 === 0) text('PRESS SPACE', W / 2, 526, 3, COL.text, 'center');
+  text('ARROWS OR W A S D TO MOVE', W / 2, 572, 2, '#93a0cc', 'center');
+}
+function drawScreen(t) {
+  if (G.phase === 'title') { drawTitle(t); return; }
+  if (G.paused) {
+    darkPanel(210, 400, 300, 70);
+    text('PAUSED', W / 2, 424, 3, COL.text, 'center');
+    return;
+  }
+  if (G.phase === 'ready') {
+    if (G.mode === 'duel' && G.duel) {
+      const cowIsP1 = G.duel.cowPlayer === 1;
+      text('PLAYER 1 IS THE ' + (cowIsP1 ? 'COW' : 'MONKEY'), W / 2, Y(13.25), 2, cowIsP1 ? '#8fe36a' : FLAME.red.name, 'center');
+      text('PLAYER 2 IS THE ' + (cowIsP1 ? 'MONKEY' : 'COW'), W / 2, Y(14.5), 2, cowIsP1 ? FLAME.red.name : '#8fe36a', 'center');
+    }
+    text('READY!', W / 2, Y(17.5) - 10, 3, COL.ready, 'center');
+  } else if (G.phase === 'over') {
+    darkPanel(170, 400, 380, 110);
+    text('GAME OVER', W / 2, 420, 3, COL.over, 'center');
+    if (Math.floor(t * 2) % 2 === 0) text('PRESS SPACE', W / 2, 468, 2, COL.text, 'center');
+  } else if (G.phase === 'duelover' && G.duel) {
+    const cowWon = G.duel.winner === G.duel.cowPlayer;
+    darkPanel(130, 400, 460, 110);
+    text('PLAYER ' + G.duel.winner + ' WINS!', W / 2, 420, 3, cowWon ? '#8fe36a' : FLAME.red.name, 'center');
+    if (Math.floor(t * 2) % 2 === 0) text('PRESS SPACE FOR A REMATCH', W / 2, 468, 2, COL.text, 'center');
+  }
+}
+
+// One picture of the game
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (dotsShown !== G.dotsVersion) { buildDots(); dotsShown = G.dotsVersion; }
+  ctx.drawImage(boardLayer.el, 0, 0, W, H);
+  ctx.drawImage(dotsLayer.el, 0, 0, W, H);
+  const t = G.time;
+  drawPellets(t);
+  if (G.phase === 'clear' && Math.floor(G.phaseT * 4) % 2 === 0) { // the maze flashes white
+    wallPath(ctx);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  if (G.fruit) drawFruit(fruitKind(G.level), X(G.fruit.x), Y(G.fruit.y) - 1, 24);
+  if (G.cow) {
+    if (G.phase === 'dying') {
+      const p = G.phaseT / DYING_TIME;
+      const scale = Math.max(0, 1 - Math.max(0, p - 0.45) / 0.5);
+      if (scale > 0.02) drawCow(X(G.cow.x), Y(G.cow.y), 28 * scale, G.cow.dir, Math.min(Math.PI, 0.4 + p * 4));
+    } else {
+      drawCow(X(G.cow.x), Y(G.cow.y), 28, G.cow.dir, 0.05 + 0.42 * Math.abs(Math.sin(G.cow.chomp)));
+    }
+  }
+  if (G.phase !== 'dying') for (const m of G.monkeys) drawMonkey(m, X(m.x), Y(m.y), 28, t);
+  drawHud();
+  drawScreen(t);
+}
+
+function handleEvents() { G.events.length = 0; } // the sounds and the effects read the events later
+
 //@@NEXT@@
+
+// ---- The page: keys, buttons and the frame loop ----
+const GAME_KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight', 'Space', 'Enter', 'KeyP']);
+window.addEventListener('keydown', e => {
+  if (GAME_KEYS.has(e.code)) e.preventDefault();
+  onKey(e.code, true);
+});
+window.addEventListener('keyup', e => { onKey(e.code, false); });
+
+const MODE_NOTE = {
+  solo: 'You are the cow. Four monkeys chase you.',
+  duel: 'One is the cow and one is the monkey. The game picks the roles.'
+};
+const LEVEL_NOTE = {
+  easy: 'The monkeys are slow.',
+  medium: 'The classic speed.',
+  hard: 'The monkeys are a little faster than you.',
+  pro: 'The monkeys are much faster than you.'
+};
+function markButtons() {
+  document.getElementById('onePlayer').className = G.mode === 'solo' ? 'on' : '';
+  document.getElementById('twoPlayers').className = G.mode === 'duel' ? 'on' : '';
+  document.getElementById('modeNote').textContent = MODE_NOTE[G.mode];
+  for (const name of Object.keys(DIFFICULTY)) {
+    document.getElementById('level-' + name).className = G.difficulty === name ? 'on' : '';
+  }
+  document.getElementById('levelNote').textContent = LEVEL_NOTE[G.difficulty];
+}
+function syncPanel() {
+  const score = document.getElementById('scoreValue');
+  const high = document.getElementById('highValue');
+  const level = document.getElementById('levelValue');
+  if (score.textContent !== String(G.score)) score.textContent = String(G.score);
+  if (high.textContent !== String(G.high)) high.textContent = String(G.high);
+  if (level.textContent !== String(G.level)) level.textContent = String(G.level);
+}
+document.getElementById('onePlayer').addEventListener('click', () => { newGame('solo'); markButtons(); });
+document.getElementById('twoPlayers').addEventListener('click', () => { newGame('duel'); markButtons(); });
+for (const name of Object.keys(DIFFICULTY)) {
+  document.getElementById('level-' + name).addEventListener('click', () => { setDifficulty(name); markButtons(); });
+}
+
+let lastT = 0;
+function frame(now) {
+  const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 1 / 60;
+  lastT = now;
+  step(dt);
+  handleEvents();
+  draw();
+  syncPanel();
+  requestAnimationFrame(frame);
+}
+markButtons();
+syncPanel();
+requestAnimationFrame(frame);
 </script>
 </body>
 </html>

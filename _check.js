@@ -89,6 +89,10 @@ class FakeEl {
   focus() {}
   blur() {}
   getBoundingClientRect() { return { x: 0, y: 0, width: 720, height: 900 }; }
+  getContext() { // a helper canvas of the game
+    if (!this.surface) this.surface = makeContext();
+    return this.surface.ctx;
+  }
 }
 
 class FakeAudioContext {
