@@ -79,15 +79,16 @@ class FakeEl {
     const event = Object.assign({ target: this, preventDefault() {}, stopPropagation() {} }, ev || {});
     (this.listeners[type] || []).slice().forEach(fn => fn(event));
   }
-  appendChild(child) { this.children.push(child); return child; }
-  removeChild(child) { const i = this.children.indexOf(child); if (i >= 0) this.children.splice(i, 1); return child; }
-  replaceChildren() { this.children = []; }
+  appendChild(child) { child.parentElement = this; this.children.push(child); return child; }
+  removeChild(child) { const i = this.children.indexOf(child); if (i >= 0) this.children.splice(i, 1); child.parentElement = null; return child; }
+  replaceChild(next, old) { const i = this.children.indexOf(old); if (i >= 0) { this.children[i] = next; next.parentElement = this; old.parentElement = null; } return old; }
+  replaceChildren() { for (const c of this.children) c.parentElement = null; this.children = []; }
   remove() {}
   setAttribute(k, v) { this[k] = v; }
   getAttribute(k) { return this[k]; }
   querySelector() { return null; }
-  focus() {}
-  blur() {}
+  focus() { this.focused = true; }
+  blur() { this.focused = false; }
   getBoundingClientRect() { return { x: 0, y: 0, width: 720, height: 900 }; }
   getContext() { // a helper canvas of the game
     if (!this.surface) this.surface = makeContext();
@@ -131,7 +132,7 @@ function boot(saved) {
       innerWidth: 1200,
       innerHeight: 1000,
       AudioContext: FakeAudioContext,
-      open() { env.opened = (env.opened || 0) + 1; },
+      open(u) { env.opened = (env.opened || 0) + 1; env.openedUrl = u; },
       location: { href: '' }
     },
     document: {
@@ -914,25 +915,90 @@ test('the link reader takes playlists, albums and tracks', () => {
   for (const link of bad) eq(h.parseSpotifyLink(link), null, 'accepted ' + link);
 });
 
-test('the Mario Kart switch shows and removes the Spotify player', () => {
-  const b = fresh({ 'vinecow.spotify': 'https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS' });
+test('the soundtrack list is Mario Kart World music', () => {
+  const list = fresh().hooks.SOUNDTRACKS;
+  ok(Array.isArray(list) && list.length >= 2, 'the list has too few soundtracks');
+  const eightDeluxe = ['3fnoSdQOmGGsXXe8FfTPwl', '2nVphQJb0Eo1ujpdzdF7Db', '1gfNtJJEsULZb4DQwnElf7'];
+  const ids = new Set();
+  for (const s of list) {
+    ok(/^Mario Kart World/.test(s.name), 'the name is not Mario Kart World: ' + s.name);
+    ok(s.kind === 'playlist' || s.kind === 'album', 'the kind of ' + s.name);
+    ok(/^[A-Za-z0-9]{22}$/.test(s.id), 'the id of ' + s.name + ': ' + s.id);
+    ok(!eightDeluxe.includes(s.id), 'the list has a Mario Kart 8 Deluxe soundtrack: ' + s.id);
+    ok(!ids.has(s.id), 'the list has ' + s.id + ' two times');
+    ids.add(s.id);
+  }
+  eq(list[0].id, '6MgZ8RoolOF4duymsA3Lq1', 'the first soundtrack');
+});
+
+test('the Mario Kart switch plays Mario Kart World and removes the player', () => {
+  const b = fresh();
   const sw = b.env.document.getElementById('marioKart');
   const box = b.env.document.getElementById('spotifyBox');
   const player = b.env.document.getElementById('spotifyPlayer');
+  const pick = b.env.document.getElementById('spotifyPick');
   eq(box.hidden, true, 'the box is shown before the switch is on');
+  eq(player.children.length, 0, 'a player before the switch is on');
   sw.checked = true;
   sw.fire('change');
   eq(box.hidden, false, 'the box is hidden after the switch is on');
   eq(player.children.length, 1, 'players in the box');
   eq(player.children[0].tagName, 'IFRAME', 'the player is a frame');
-  ok(player.children[0].src.startsWith('https://open.spotify.com/embed/playlist/37i9dQZF1DX8Uebhn9wzrS'), 'the frame shows the saved playlist: ' + player.children[0].src);
-  eq(b.env.document.getElementById('spotifyLink').value, 'https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS', 'the link box');
+  ok(player.children[0].src.startsWith('https://open.spotify.com/embed/playlist/6MgZ8RoolOF4duymsA3Lq1'), 'the frame does not show Mario Kart World: ' + player.children[0].src);
+  eq(b.env.document.getElementById('spotifyLink').value, 'https://open.spotify.com/playlist/6MgZ8RoolOF4duymsA3Lq1', 'the link box');
+  eq(pick.value, '0', 'the soundtrack list');
+  eq(pick.children.length, b.hooks.SOUNDTRACKS.length + 1, 'the entries of the soundtrack list');
+  eq(pick.children[0].textContent, 'Your own link', 'the first entry of the list');
   eq(b.env.document.body.children.length, 1, 'the player script was not asked for');
   ok(/iframe-api/.test(b.env.document.body.children[0].src), 'the script is not the Spotify player script');
   sw.checked = false;
   sw.fire('change');
   eq(box.hidden, true, 'the box is shown after the switch is off');
   eq(player.children.length, 0, 'the player is still there after the switch is off');
+});
+
+test('a link saved in the old way is not used', () => {
+  const old = ['https://open.spotify.com/playlist/3fnoSdQOmGGsXXe8FfTPwl', 'https://open.spotify.com/playlist/37i9dQZF1DX8Uebhn9wzrS', '{"v":1,"link":"https://open.spotify.com/playlist/3fnoSdQOmGGsXXe8FfTPwl"}', 'not json'];
+  for (const saved of old) {
+    const b = fresh({ 'vinecow.spotify': saved });
+    const sw = b.env.document.getElementById('marioKart');
+    sw.checked = true;
+    sw.fire('change');
+    const player = b.env.document.getElementById('spotifyPlayer');
+    eq(player.children.length, 1, 'players for ' + saved);
+    ok(player.children[0].src.startsWith('https://open.spotify.com/embed/playlist/6MgZ8RoolOF4duymsA3Lq1'), 'the old link was used: ' + saved);
+  }
+});
+
+test('the soundtrack list changes the music and is kept for the next visit', () => {
+  const b = fresh();
+  const sw = b.env.document.getElementById('marioKart');
+  const pick = b.env.document.getElementById('spotifyPick');
+  const player = b.env.document.getElementById('spotifyPlayer');
+  const input = b.env.document.getElementById('spotifyLink');
+  sw.checked = true;
+  sw.fire('change');
+  pick.value = '1';
+  pick.fire('change');
+  eq(pick.focused, false, 'the list still has the keys');
+  eq(player.children.length, 1, 'players after the list');
+  ok(player.children[0].src.startsWith('https://open.spotify.com/embed/album/6ow6o79McNABQlaZnIRNUD'), 'the frame does not show the second soundtrack: ' + player.children[0].src);
+  eq(input.value, 'https://open.spotify.com/album/6ow6o79McNABQlaZnIRNUD', 'the link box');
+  eq(pick.value, '1', 'the list after the change');
+  const b2 = fresh(b.store); // the next visit
+  const sw2 = b2.env.document.getElementById('marioKart');
+  sw2.checked = true;
+  sw2.fire('change');
+  const player2 = b2.env.document.getElementById('spotifyPlayer');
+  ok(player2.children[0].src.startsWith('https://open.spotify.com/embed/album/6ow6o79McNABQlaZnIRNUD'), 'the next visit does not show the chosen soundtrack');
+  eq(b2.env.document.getElementById('spotifyPick').value, '1', 'the list in the next visit');
+  // the entry for a link that is not in the list
+  const own = b2.env.document.getElementById('spotifyPick');
+  own.value = '';
+  own.fire('change');
+  ok(/Paste a Spotify link/.test(b2.env.document.getElementById('spotifyNote').textContent), 'the note for your own link');
+  eq(b2.env.document.getElementById('spotifyLink').focused, true, 'the link box does not have the keys');
+  eq(player2.children.length, 1, 'the music stopped when your own link was chosen');
 });
 
 test('a pasted link is loaded and kept for the next visit', () => {
@@ -942,64 +1008,99 @@ test('a pasted link is loaded and kept for the next visit', () => {
   const load = b.env.document.getElementById('spotifyLoad');
   const player = b.env.document.getElementById('spotifyPlayer');
   const note = b.env.document.getElementById('spotifyNote');
+  const pick = b.env.document.getElementById('spotifyPick');
   sw.checked = true;
   sw.fire('change');
-  eq(player.children.length, 0, 'a player without a link');
-  ok(note.textContent.length > 0, 'no note without a link');
   input.value = 'not a link';
   load.fire('click');
   eq(player.children.length, 0, 'a player for a wrong link');
   ok(/not a Spotify link/.test(note.textContent), 'the note for a wrong link: ' + note.textContent);
+  eq(pick.value, '', 'the list after a wrong link');
   input.value = 'https://open.spotify.com/album/1DFixLWuPkv3JT3gV5m3oV';
-  load.fire('click');
-  eq(player.children.length, 1, 'players after Load');
+  input.fire('keydown', { key: 'Enter' }); // the Enter key loads the link
+  eq(player.children.length, 1, 'players after Enter');
   ok(player.children[0].src.startsWith('https://open.spotify.com/embed/album/1DFixLWuPkv3JT3gV5m3oV'), 'the frame shows the album');
-  eq(b.store['vinecow.spotify'], 'https://open.spotify.com/album/1DFixLWuPkv3JT3gV5m3oV', 'the saved link');
+  eq(pick.value, '', 'the list after a link that is not in the list');
+  eq(JSON.parse(b.store['vinecow.spotify']).link, 'https://open.spotify.com/album/1DFixLWuPkv3JT3gV5m3oV', 'the saved link');
+  eq(JSON.parse(b.store['vinecow.spotify']).v, 2, 'the way of the saved link');
   const b2 = fresh(b.store); // the next visit
   const sw2 = b2.env.document.getElementById('marioKart');
   sw2.checked = true;
   sw2.fire('change');
-  eq(b2.env.document.getElementById('spotifyPlayer').children.length, 1, 'the player in a new visit');
+  const player2 = b2.env.document.getElementById('spotifyPlayer');
+  eq(player2.children.length, 1, 'the player in a new visit');
+  ok(player2.children[0].src.startsWith('https://open.spotify.com/embed/album/1DFixLWuPkv3JT3gV5m3oV'), 'the new visit does not show the pasted link');
+  // a link that is not in the list shows the entry for your own link
+  const b3 = fresh();
+  const sw3 = b3.env.document.getElementById('marioKart');
+  sw3.checked = true;
+  sw3.fire('change');
+  const input3 = b3.env.document.getElementById('spotifyLink');
+  input3.value = 'https://open.spotify.com/playlist/1VUKW9mnY34AL9VsqS4oAb';
+  b3.env.document.getElementById('spotifyLoad').fire('click');
+  eq(b3.env.document.getElementById('spotifyPick').value, '', 'the list shows an entry for a link that is not in the list');
+  // a link that is in the list shows its entry
+  input3.value = 'spotify:album:0TYi3GkoDHA2HiSjnHhmeZ';
+  b3.env.document.getElementById('spotifyLoad').fire('click');
+  eq(b3.env.document.getElementById('spotifyPick').value, '4', 'the list does not show the entry of a pasted soundtrack');
 });
 
 test('the official Spotify player starts the music by itself', () => {
   const b = fresh();
   const sw = b.env.document.getElementById('marioKart');
   const player = b.env.document.getElementById('spotifyPlayer');
+  const pick = b.env.document.getElementById('spotifyPick');
   sw.checked = true;
-  sw.fire('change');
+  sw.fire('change'); // the script has not loaded yet, so the game shows its own frame
+  eq(player.children.length, 1, 'players before the script has loaded');
+  eq(player.children[0].tagName, 'IFRAME', 'the player before the script has loaded');
   const made = [];
   b.env.window.onSpotifyIframeApiReady({ // the player script has loaded
-    createElement(uri, options) {
-      const el = b.env.document.createElement('div');
-      el.uri = uri;
+    createController(target, options, handlers) {
+      const el = b.env.document.createElement('iframe');
       el.options = options;
-      el.handlers = {};
-      el.on = (name, fn) => { el.handlers[name] = fn; };
-      el.togglePlay = () => { el.played = (el.played || 0) + 1; };
-      el.destroy = () => { el.gone = true; };
+      el.handlers = handlers;
+      el.played = 0;
+      el.play = () => { el.played++; };
+      el.destroy = () => { el.gone = true; target.parentElement.removeChild(el); };
+      target.parentElement.replaceChild(el, target);
       made.push(el);
-      return el;
+      handlers.onCreateCallback(el);
     }
   });
   b.env.document.getElementById('spotifyLink').value = 'spotify:track:4cOdK2wGLETKBW3PvgPWqT';
   b.env.document.getElementById('spotifyLoad').fire('click');
   eq(made.length, 1, 'players made by the script');
   eq(player.children.length, 1, 'players in the box');
-  eq(made[0].uri, 'spotify:track:4cOdK2wGLETKBW3PvgPWqT', 'the player uri');
-  eq(made[0].played, undefined, 'the music started before the player was ready');
-  made[0].handlers.ready();
+  eq(player.children[0], made[0], 'the player of the script is not in the box');
+  eq(made[0].options.uri, 'spotify:track:4cOdK2wGLETKBW3PvgPWqT', 'the player uri');
+  eq(made[0].options.height, 152, 'the height of a track');
+  eq(made[0].played, 0, 'the music started before the player was ready');
+  made[0].handlers.events.onReady();
   eq(made[0].played, 1, 'the music did not start when the player was ready');
+  // another soundtrack: the old player is destroyed, and its late events do nothing
+  pick.value = '0';
+  pick.fire('change');
+  eq(made.length, 2, 'players after the list');
+  ok(made[0].gone, 'the old player was not destroyed');
+  eq(player.children.length, 1, 'players in the box after the list');
+  eq(made[1].options.uri, 'spotify:playlist:6MgZ8RoolOF4duymsA3Lq1', 'the uri of Mario Kart World');
+  eq(made[1].options.height, 352, 'the height of a playlist');
+  made[0].handlers.events.onReady();
+  eq(made[0].played, 1, 'the old player started the music again');
+  made[1].handlers.events.onReady();
+  eq(made[1].played, 1, 'the new player did not start the music');
   sw.checked = false;
   sw.fire('change');
   eq(player.children.length, 0, 'the player is still in the box');
-  ok(made[0].gone, 'the player was not destroyed');
+  ok(made[1].gone, 'the player was not destroyed');
 });
 
-test('the Find button opens a Spotify search', () => {
+test('the Find button opens a Spotify search for Mario Kart World', () => {
   const b = fresh();
   b.env.document.getElementById('spotifyFind').fire('click');
   eq(b.env.opened, 1, 'windows opened');
+  ok(/search\/mario%20kart%20world/.test(b.env.openedUrl || ''), 'the search address: ' + b.env.openedUrl);
 });
 
 test('typing in the link box does not steer the cow', () => {

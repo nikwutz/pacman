@@ -29,7 +29,7 @@
   }
   .page {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 320px;
+    grid-template-columns: minmax(0, 1fr) 340px;
     gap: 18px;
     max-width: 1320px;
     margin: 0 auto;
@@ -94,14 +94,15 @@
   }
   .seg button:hover, .row button:hover { background: rgba(255, 255, 255, 0.1); }
   .seg button.on { color: #06140a; background: linear-gradient(180deg, #b4ff9c, #62c44c); }
-  .seg button:focus-visible, .row button:focus-visible, .switch input:focus-visible, #spotifyLink:focus-visible {
+  .seg button:focus-visible, .row button:focus-visible, .switch input:focus-visible, #spotifyLink:focus-visible, #spotifyPick:focus-visible {
     outline: 2px solid #9db8ff;
     outline-offset: 2px;
   }
   .switch { display: flex; align-items: center; gap: 10px; font-size: 14px; cursor: pointer; padding: 4px 0; }
   .switch input { width: 18px; height: 18px; margin: 0; accent-color: #62c44c; cursor: pointer; }
   #spotifyBox { margin: 8px 0 4px; }
-  #spotifyLink {
+  #spotifyBox .label { margin: 8px 0 6px; }
+  #spotifyLink, #spotifyPick {
     width: 100%;
     font: inherit;
     font-size: 13px;
@@ -111,6 +112,8 @@
     border-radius: 9px;
     padding: 8px 10px;
   }
+  #spotifyPick { margin-bottom: 6px; cursor: pointer; }
+  #spotifyPick option { color: #10142c; background: #eef1ff; }
   #spotifyLink::placeholder { color: #6f7ba6; }
   .row { display: flex; gap: 6px; margin-top: 6px; }
   .row button { flex: 1; background: rgba(255, 255, 255, 0.08); }
@@ -153,7 +156,7 @@
   <aside class="panel">
     <header class="brand">
       <h1>Vine <span>Cow</span></h1>
-      <p>Eat every dot. Do not let a flaming monkey catch you.</p>
+      <p>Eat every dot. Do not let a red monkey catch you.</p>
     </header>
 
     <section class="card">
@@ -180,7 +183,9 @@
       <span class="label">Music and sound</span>
       <label class="switch"><input type="checkbox" id="marioKart"> <span>Mario Kart</span></label>
       <div id="spotifyBox" hidden>
-        <input id="spotifyLink" type="text" placeholder="Paste a Spotify link" autocomplete="off" spellcheck="false">
+        <label class="label" for="spotifyPick">Soundtrack</label>
+        <select id="spotifyPick"></select>
+        <input id="spotifyLink" type="text" placeholder="Or paste a Spotify link" autocomplete="off" spellcheck="false">
         <div class="row">
           <button id="spotifyLoad" type="button">Load</button>
           <button id="spotifyFind" type="button">Find the soundtrack</button>
@@ -550,11 +555,20 @@ function step(dt) {
 
 // ---- For the test tool ----
 const DRAWN = []; // every line of text of the last picture, for the tests
+// Spotify has no official Mario Kart World music. These are the playlists and albums that fans made.
+const SOUNDTRACKS = [
+  { name: 'Mario Kart World', kind: 'playlist', id: '6MgZ8RoolOF4duymsA3Lq1' },
+  { name: 'Mario Kart World, instrumental', kind: 'album', id: '6ow6o79McNABQlaZnIRNUD' },
+  { name: 'Mario Kart World, lullabies', kind: 'album', id: '1QLvOLXfmhTzIqCzL0ZrVH' },
+  { name: 'Mario Kart World, covers and piano', kind: 'album', id: '1bZ3u7fuvyGNXOqLc7C3Cy' },
+  { name: 'Mario Kart World, Rainbow Road', kind: 'album', id: '0TYi3GkoDHA2HiSjnHhmeZ' },
+  { name: 'Mario Kart World, main theme', kind: 'playlist', id: '3k1SIDLMhk1ZkkDy2nfPfi' }
+];
 loadHigh();
 globalThis.__hooks = {
   MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
   G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots, eatPellet, monkeyTarget, wave,
-  addScore, setDifficulty, draw, handleEvents, drawCow, drawMonkey, parseSpotifyLink, texts: DRAWN,
+  addScore, setDifficulty, draw, handleEvents, drawCow, drawMonkey, parseSpotifyLink, SOUNDTRACKS, texts: DRAWN,
   setBlurScale(k) { BLUR = k; buildBoard(); dotsShown = -1; },
   pixelRatio() { return DPR; }
 };
@@ -1657,7 +1671,7 @@ function drawTitle(t) {
   const cast = ['red', 'pink', 'cyan', 'orange'];
   for (let i = 0; i < 4; i++) drawMonkey({ id: i, flame: cast[i], dir: DIRS.left, state: 'out', fright: false }, 330 + i * 68, 452, 54, t);
   if (Math.floor(t * 2) % 2 === 0) text('PRESS SPACE', W / 2, 520, 3, COL.text, 'center');
-  text('ARROWS OR W A S D TO MOVE', W / 2, 566, 2, '#93a0cc', 'center');
+  text('ARROWS OR W A S D TO MOVE', W / 2, 566, 2, '#c5cdf0', 'center');
 }
 function drawScreen(t) {
   if (G.phase === 'title') { drawTitle(t); return; }
@@ -1768,6 +1782,7 @@ function handleEvents() {
 
 // ---- The Mario Kart music from Spotify ----
 const SPOTIFY_KEY = 'vinecow.spotify';
+const SPOTIFY_SAVE = 2; // the way the choice is saved. A choice saved in an older way is not used, so the music is Mario Kart World.
 const SPOTIFY_API = 'https://open.spotify.com/embed/iframe-api/v1';
 let spotifyApi = null;        // the official player script, when it has loaded
 let spotifyApiState = 'idle'; // idle, loading, ready or failed
@@ -1779,6 +1794,18 @@ function parseSpotifyLink(text) {
   return m ? { kind: m[1], id: m[2] } : null;
 }
 function spotifyNote(text) { document.getElementById('spotifyNote').textContent = text; }
+function soundtrackLink(s) { return 'https://open.spotify.com/' + s.kind + '/' + s.id; }
+// Returns the link that was saved in the current way, or null.
+function savedSpotify() {
+  try {
+    const data = JSON.parse(localStorage.getItem(SPOTIFY_KEY) || 'null');
+    if (!data || data.v !== SPOTIFY_SAVE || !parseSpotifyLink(data.link || '')) return null;
+    return data.link;
+  } catch (e) { return null; }
+}
+function saveSpotify(link) {
+  try { localStorage.setItem(SPOTIFY_KEY, JSON.stringify({ v: SPOTIFY_SAVE, link })); } catch (e) { /* the link lasts until the tab closes */ }
+}
 function stopSpotify() {
   if (spotifyPlayer && typeof spotifyPlayer.destroy === 'function') {
     try { spotifyPlayer.destroy(); } catch (e) { /* the player is gone already */ }
@@ -1790,24 +1817,36 @@ function showSpotify(kind, id) {
   stopSpotify();
   const box = document.getElementById('spotifyPlayer');
   const height = kind === 'track' ? 152 : 352;
-  if (spotifyApi) { // the official player can start the music by itself
+  if (spotifyApi && typeof spotifyApi.createController === 'function') { // the official player can start the music by itself
+    const holder = document.createElement('div'); // the player script puts its frame in the place of this element
+    const player = { controller: null, destroy() { if (this.controller) this.controller.destroy(); } };
+    box.appendChild(holder);
+    spotifyPlayer = player;
     try {
-      const el = spotifyApi.createElement('spotify:' + kind + ':' + id, { width: '100%', height });
-      spotifyPlayer = el;
-      box.appendChild(el);
-      if (typeof el.on === 'function') el.on('ready', () => { if (spotifyPlayer === el) { try { el.togglePlay(); } catch (e) { /* the player needs a click */ } } });
+      spotifyApi.createController(holder, { uri: 'spotify:' + kind + ':' + id, width: '100%', height }, {
+        onCreateCallback: controller => { player.controller = controller; },
+        events: {
+          onReady: () => {
+            if (spotifyPlayer !== player) return; // this player is not shown any more
+            try { player.controller.play(); } catch (e) { /* the player needs a click */ }
+          },
+          onError: () => { if (spotifyPlayer === player) spotifyNote('Spotify could not play this. Press play in the player.'); }
+        }
+      });
       spotifyNote('The music starts by itself. If it does not, press play in the player.');
       return;
     } catch (e) { spotifyPlayer = null; box.replaceChildren(); }
   }
   const frame = document.createElement('iframe');
   frame.src = 'https://open.spotify.com/embed/' + kind + '/' + id + '?utm_source=generator';
-  frame.width = '100%';
   frame.height = String(height);
   frame.allow = 'autoplay; clipboard-write; encrypted-media; fullscreen; picture-in-picture';
   frame.loading = 'lazy';
   frame.title = 'Spotify player';
+  frame.style.width = '100%';
+  frame.style.height = height + 'px';
   frame.style.border = '0';
+  frame.style.display = 'block';
   box.appendChild(frame);
   spotifyPlayer = frame;
   spotifyNote('Press play in the player. The music needs an internet connection.');
@@ -1825,30 +1864,52 @@ function loadSpotifyApi() {
 function setupSpotify() {
   const marioKart = document.getElementById('marioKart');
   const box = document.getElementById('spotifyBox');
+  const pick = document.getElementById('spotifyPick');
   const input = document.getElementById('spotifyLink');
   const load = document.getElementById('spotifyLoad');
   const find = document.getElementById('spotifyFind');
+  const own = document.createElement('option'); // the first entry is for a link that is not in the list
+  own.value = '';
+  own.textContent = 'Your own link';
+  pick.appendChild(own);
+  SOUNDTRACKS.forEach((s, i) => {
+    const option = document.createElement('option');
+    option.value = String(i);
+    option.textContent = s.name;
+    pick.appendChild(option);
+  });
+  // Shows a link: the player, the link box and the list.
+  function use(link) {
+    const found = parseSpotifyLink(link);
+    if (!found) {
+      stopSpotify();
+      pick.value = '';
+      spotifyNote('That is not a Spotify link for a playlist, an album or a track.');
+      return;
+    }
+    const index = SOUNDTRACKS.findIndex(s => s.kind === found.kind && s.id === found.id);
+    input.value = link;
+    pick.value = index < 0 ? '' : String(index);
+    saveSpotify(link);
+    showSpotify(found.kind, found.id);
+  }
   marioKart.addEventListener('change', () => {
     marioKart.blur(); // the space key must start the game, not switch the music off
     if (!marioKart.checked) { stopSpotify(); box.hidden = true; return; }
     box.hidden = false;
     loadSpotifyApi();
-    let saved = null;
-    try { saved = localStorage.getItem(SPOTIFY_KEY); } catch (e) { saved = null; }
-    const link = parseSpotifyLink(saved || '');
-    if (link) { input.value = saved; showSpotify(link.kind, link.id); }
-    else spotifyNote('Paste a Spotify link for a playlist, an album or a track, then press Load.');
+    use(savedSpotify() || soundtrackLink(SOUNDTRACKS[0]));
   });
-  load.addEventListener('click', () => {
-    load.blur();
-    const link = parseSpotifyLink(input.value);
-    if (!link) { stopSpotify(); spotifyNote('That is not a Spotify link for a playlist, an album or a track.'); return; }
-    try { localStorage.setItem(SPOTIFY_KEY, input.value.trim()); } catch (e) { /* the link lasts until the tab closes */ }
-    showSpotify(link.kind, link.id);
+  pick.addEventListener('change', () => {
+    pick.blur(); // the arrow keys must steer the cow, not change the music
+    if (pick.value === '') { input.focus(); spotifyNote('Paste a Spotify link, then press Load.'); return; }
+    use(soundtrackLink(SOUNDTRACKS[Number(pick.value)]));
   });
+  load.addEventListener('click', () => { load.blur(); use(input.value.trim()); });
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); use(input.value.trim()); } });
   find.addEventListener('click', () => {
     find.blur();
-    window.open('https://open.spotify.com/search/mario%20kart%20soundtrack', '_blank', 'noopener');
+    window.open('https://open.spotify.com/search/mario%20kart%20world', '_blank', 'noopener');
   });
 }
 
