@@ -112,11 +112,11 @@ FakeAudioContext.oscillators = 0;
 const pageIds = new Set();
 for (const m of html.matchAll(/\bid="([^"]+)"/g)) pageIds.add(m[1]);
 
-function boot() {
+function boot(saved) {
   const els = {};
   const missing = [];
   const surface = makeContext();
-  const store = {};
+  const store = saved || {}; // pass a store to act like a second visit to the page
   const winListeners = {};
   const docListeners = {};
   const env = {
@@ -156,8 +156,8 @@ function boot() {
   return { hooks, els, env, store, surface, missing, winListeners, docListeners };
 }
 
-function fresh() {
-  const b = boot();
+function fresh(saved) {
+  const b = boot(saved);
   ok(b.hooks, 'the script does not expose __hooks');
   ok(b.missing.length === 0, 'the script asks for page elements that do not exist: ' + b.missing.join(', '));
   return b;
@@ -714,7 +714,7 @@ test('the high score is saved in the browser', () => {
   eq(h.G.phase, 'over', 'phase');
   ok(h.G.high >= 5000, 'the high score in the game is ' + h.G.high); // the cow walks on its own between catches and eats a few dots
   eq(b.store['vinecow.high'], String(h.G.high), 'saved value');
-  eq(fresh().hooks.G.high, h.G.high, 'high score in a new visit');
+  eq(fresh(b.store).hooks.G.high, h.G.high, 'high score in a new visit');
 });
 
 test('P pauses and starts the game again', () => {
