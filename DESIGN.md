@@ -1,6 +1,6 @@
-# Pac-Man game design
+# Design of Vine Cow and the Red Monkeys
 
-Date: 2026-12-24
+Date: 2026-12-24. Updated 2026-12-25.
 
 ## Intent
 
@@ -9,7 +9,7 @@ The user wants a Pac-Man game that plays like the real one, with modern graphics
 ## What the user decided
 
 - The game is very similar to the real Pac-Man: the classic maze, the dots, four ghosts, power pellets, fruit and lives.
-- The game is one HTML file with a canvas and plain JavaScript. It has no dependencies. The folder is `pacman` on the Desktop, with its own GitHub repository.
+- The game is one HTML file with a canvas and plain JavaScript. It has no dependencies. The folder is `vine cow and the red monkeys` on the Desktop, with its own GitHub repository.
 - The default game is the classic one-player game. The two-player mode is an option.
 - Both players use one keyboard. Player 1 uses W A S D. Player 2 uses the arrow keys.
 - In two-player mode there is exactly one Pac-Man and one ghost. The game assigns the two roles at random.
@@ -17,13 +17,15 @@ The user wants a Pac-Man game that plays like the real one, with modern graphics
 - The four ghosts are flaming monkeys.
 - Pac-Man is a cow made of vines.
 - A music switch is called "Mario Kart". With the switch on, the game plays the Mario Kart music from Spotify. The user has a Spotify Premium account.
+- The music is from Mario Kart World, not from Mario Kart 8 Deluxe.
 
 ## What I add
 
 These are my calls. The user can change each one.
 
 - The music comes from a Spotify player in the side panel. The game itself contains no music, so nothing is copied. The music needs an internet connection. The rest of the game works offline.
-- The user pastes a Spotify link once: a playlist, an album or a track. The game keeps the link in the browser for the next time.
+- The panel has a list of six Mario Kart World soundtracks. The user can also paste a Spotify link for a playlist, an album or a track. The game keeps the choice in the browser for the next time.
+- The folder has a small app, `Vine Cow.app`. A double click opens the game in Google Chrome. The app must stay next to `pacman.html`.
 - The switch shows and hides the Spotify player. Hiding it stops the music.
 - The maze shape stays classic on every level.
 - The monkeys use the classic ghost rules. Blinky chases, Pinky ambushes, Inky flanks and Clyde wanders. Scatter and chase phases alternate.
@@ -54,7 +56,7 @@ These are my calls. The user can change each one.
 
 - One file, `pacman.html`. It loads nothing else, except the Spotify player when the music switch is on. The HUD font is drawn by the game itself, pixel by pixel, so the file holds no font.
 - The canvas is 720 x 900 units. A tile is 24 units. The maze is 28 x 31 tiles.
-- No browser runs on the build machine. The tests run in Node with a fake page. A small tool draws pictures.
+- Google Chrome runs on the build machine in headless mode. The tests run in Node with a fake page. A second tool plays the game in Chrome and takes pictures.
 - Git: commit early and often, and push after each step. The repository is https://github.com/nikwutz/pacman and this machine can push to it.
 
 ## Approaches considered
@@ -106,25 +108,23 @@ Everything moves from tile centre to tile centre. The cow turns at tile centres,
 ### Music
 
 - The "Mario Kart" switch shows a Spotify player in the side panel. With the switch off, the player is removed and the music stops.
-- The link box takes a Spotify link for a playlist, an album or a track. The game reads the kind and the id from the link and loads the player.
-- The game first tries the official Spotify player script, so the music starts by itself. If that script does not load, the game shows a plain Spotify frame and the user presses play.
-- A button opens a Spotify search for the Mario Kart soundtrack in a new tab, so the user can copy a link.
+- The Soundtrack list holds six Mario Kart World choices. The first one is the default. It is a playlist of 75 tracks with Cheep Cheep Falls and Rainbow Road. Nintendo does not publish this music on Spotify, so the choices are playlists and albums that fans made.
+- The link box takes a Spotify link for a playlist, an album or a track. The game reads the kind and the id from the link and loads the player. The Enter key also loads the link.
+- The game uses the official Spotify player script, so the music starts by itself. If that script does not load, the game shows a plain Spotify frame and the user presses play.
+- A button opens a Spotify search for Mario Kart World in a new tab, so the user can copy a link.
+- The game saves the choice in the browser. A link saved by an older version is not used, so the music is Mario Kart World.
 
 ### Look
 
 - Walls: a neon blue line with a tight glow and a dark fill.
-- The cow of vines: a round ball of woven vines with leaves, cream horns, leaf ears, two eyes and a jaw that opens and closes. It faces the way it moves.
-- The flaming monkeys: brown monkeys with a tan face and round ears. Flames in the monkey's colour flicker around the head.
+- The cow of vines: a head woven from curved vine arcs, with leaf ears, leaf cheeks, a leaf tuft and a leaf chin, cream horns and a cream muzzle. The jaw opens and closes. The eyes become crosses when a monkey catches the cow.
+- The flaming monkeys: red-brown fur, a tan face, arms that reach forward, and a fire behind the head. Each monkey has its own flame colour: red, pink, cyan and orange.
 - The HUD: a pixel font for the score and the high score, small cows for the lives, the fruit of the level, and in a duel the two roles.
 
 ## Testing
 
-- `_check.js` runs the game in Node with a fake page. It checks the maze, movement, collisions, monkey rules, score, level flow, the duel, the music switch and the Spotify link reader.
-- `_shots.js` and `_replay.swift` draw pictures for the visual checks.
-
-## Open question for the user
-
-Do you want a different maze shape for each course, or is one classic maze right?
+- `_check.js` runs the game in Node with a fake page. It checks the maze, movement, collisions, monkey rules, score, level flow, the duel, the music switch, the soundtrack list and the Spotify link reader.
+- `_browser.js` plays the game in headless Google Chrome. It sends real keys, measures the cost of a frame, tests the Spotify panel and saves pictures for the visual checks.
 
 ## Left to the builder
 
