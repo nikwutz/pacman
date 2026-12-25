@@ -323,6 +323,8 @@ const DIRS = {
   right: { x: 1, y: 0, name: 'right' }
 };
 function sameDir(a, b) { return !!a && !!b && a.x === b.x && a.y === b.y; }
+function opposite(d) { return d.x > 0 ? DIRS.left : d.x < 0 ? DIRS.right : d.y > 0 ? DIRS.up : DIRS.down; }
+const DIR_LIST = [DIRS.up, DIRS.left, DIRS.down, DIRS.right]; // the order for a tie, as in the real game
 
 // ---- Random numbers that can be repeated in a test ----
 function makeRng(seed) {
@@ -363,7 +365,11 @@ const G = {
   fruitCount: 0,
   frightT: 0,
   frightChain: 0,
-  events: []
+  events: [],
+  difficulty: 'medium',
+  modeIndex: 0, // the place in the scatter and chase sequence
+  modeT: 0,
+  roundT: 0 // seconds of play since the cow and the monkeys were last put back
 };
 
 function setPhase(p) { G.phase = p; G.phaseT = 0; }
@@ -376,10 +382,9 @@ function newGame(mode, seed) {
   G.lives = 3;
   G.paused = false;
   G.time = 0;
-  G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false };
-  G.monkeys = [];
   G.events = [];
   resetDots();
+  resetPositions();
   setPhase('ready');
 }
 
@@ -399,16 +404,23 @@ function wrapTunnel(e) {
   if (e.x < -1) e.x += COLS + 2;
   else if (e.x > COLS + 1) e.x -= COLS + 2;
 }
-// Moves e by dist along e.dir. choose(e, tx, ty) is asked at every tile centre and returns the next direction, or null to stop.
-function advance(e, dist, choose) {
+// Asks choose(e, tx, ty) for the direction at the tile centre where e stands. choose returns null to stop.
+// With once, e is asked only one time at each tile.
+function decideAt(e, choose, once) {
+  const key = Math.floor(e.x) + ',' + Math.floor(e.y);
+  if (once && e.decided === key) return true;
+  const nd = choose(e, Math.floor(e.x), Math.floor(e.y));
+  if (once) e.decided = key;
+  if (!nd) { e.blocked = true; return false; }
+  e.blocked = false;
+  e.dir = nd;
+  return true;
+}
+// Moves e by dist along e.dir and asks for a direction at every tile centre it reaches.
+function advance(e, dist, choose, once) {
   let left = dist;
   for (let guard = 0; guard < 8 && left > EPS; guard++) {
-    if (atCentre(e)) {
-      const nd = choose(e, Math.floor(e.x), Math.floor(e.y));
-      if (!nd) { e.blocked = true; return; }
-      e.blocked = false;
-      e.dir = nd;
-    }
+    if (atCentre(e) && !decideAt(e, choose, once)) return;
     const nx = nextCentre(e.x, e.dir.x), ny = nextCentre(e.y, e.dir.y);
     const gap = Math.abs(nx - e.x) + Math.abs(ny - e.y);
     const step = Math.min(left, gap);
@@ -418,37 +430,34 @@ function advance(e, dist, choose) {
     if (step >= gap - EPS) { e.x = nx; e.y = ny; }
     wrapTunnel(e);
   }
-  if (atCentre(e)) {
-    const nd = choose(e, Math.floor(e.x), Math.floor(e.y));
-    if (nd) { e.blocked = false; e.dir = nd; } else e.blocked = true;
-  }
+  if (atCentre(e)) decideAt(e, choose, once);
 }
 
-// ---- The cow ----
+// ---- A mover that a person steers: the cow, and the monkey of a duel ----
 function cowSpeed() { return 8; } // tiles per second
-function cowChoose(e, tx, ty) {
+function moverChoose(e, tx, ty) {
   const w = e.want;
   if (w && canWalk(tx + w.x, ty + w.y)) return w;
   if (canWalk(tx + e.dir.x, ty + e.dir.y)) return e.dir;
   return null;
 }
-function updateCow(h) {
-  const cow = G.cow;
-  const w = cow.want;
-  if (w && !sameDir(w, cow.dir)) {
-    if (sameDir(w, { x: -cow.dir.x, y: -cow.dir.y })) {
-      cow.dir = w; // turn round at once
+function updateMover(e, speed, h) {
+  const w = e.want;
+  if (w && !sameDir(w, e.dir)) {
+    if (sameDir(w, opposite(e.dir))) {
+      e.dir = w; // turn round at once
     } else {
       // a corner: turn a little early, so the keys feel quick
-      const cx = nextCentre(cow.x, cow.dir.x), cy = nextCentre(cow.y, cow.dir.y);
-      const gap = Math.abs(cx - cow.x) + Math.abs(cy - cow.y);
+      const cx = nextCentre(e.x, e.dir.x), cy = nextCentre(e.y, e.dir.y);
+      const gap = Math.abs(cx - e.x) + Math.abs(cy - e.y);
       if (gap <= EARLY_TURN && canWalk(Math.floor(cx) + w.x, Math.floor(cy) + w.y)) {
-        cow.x = cx; cow.y = cy; cow.dir = w;
+        e.x = cx; e.y = cy; e.dir = w;
       }
     }
   }
-  advance(cow, cowSpeed() * h, cowChoose);
+  advance(e, speed * h, moverChoose);
 }
+function updateCow(h) { updateMover(G.cow, cowSpeed(), h); }
 
 // ---- Keys ----
 const KEY_DIR = {
@@ -468,11 +477,21 @@ function tick(h) {
   if (G.phase === 'ready') {
     if (G.phaseT >= READY_TIME) setPhase('play');
   } else if (G.phase === 'play') {
+    G.roundT += h;
     updateCow(h);
+    updateMonkeys(h);
     eatAt();
     updateFruit(h);
-    if (G.frightT > 0) G.frightT = Math.max(0, G.frightT - h);
-    if (G.dotsLeft === 0) setPhase('clear');
+    collisions();
+    if (G.frightT > 0) {
+      G.frightT -= h;
+      if (G.frightT <= 0) {
+        G.frightT = 0;
+        for (const m of G.monkeys) m.fright = false;
+      }
+    }
+    updateWave(h);
+    if (G.dotsLeft === 0 && G.phase === 'play') setPhase('clear');
   }
 }
 function step(dt) {
@@ -488,7 +507,7 @@ function step(dt) {
 // ---- For the test tool ----
 globalThis.__hooks = {
   MAP, COLS, ROWS, T, OX, OY, W, H, isWall, canWalk, inHouse, traceLoops,
-  G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots
+  G, DIRS, newGame, step, key: onKey, startNow: () => setPhase('play'), eatDots, eatPellet, monkeyTarget, wave
 };
 
 // ---- Dots, power pellets, fruit and score ----
@@ -515,10 +534,7 @@ function addScore(n) {
   G.score += n;
   if (Math.floor(before / EXTRA_LIFE) < Math.floor(G.score / EXTRA_LIFE)) { G.lives++; emit('extra'); }
 }
-function eatAt() {
-  const cow = G.cow;
-  const c = Math.floor(cow.x), r = Math.floor(cow.y);
-  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
+function eatDotAt(c, r) {
   const i = r * COLS + c;
   const d = G.dots[i];
   if (!d) return;
@@ -529,12 +545,32 @@ function eatAt() {
     addScore(50);
     G.frightT = frightTime();
     G.frightChain = 0;
+    for (const m of G.monkeys) {
+      if (m.state !== 'out') continue;
+      m.fright = true;
+      m.dir = opposite(m.dir);
+      m.decided = null;
+    }
     emit('pellet');
+    emit('reverse');
   } else {
     addScore(10);
     emit('dot');
   }
   checkFruit();
+}
+function eatAt() {
+  const cow = G.cow;
+  const c = Math.floor(cow.x), r = Math.floor(cow.y);
+  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return;
+  eatDotAt(c, r);
+}
+function eatPellet() { // for the tests: eats the first power pellet of the map
+  for (let i = 0; i < G.dots.length; i++) {
+    if (G.dots[i] !== 2) continue;
+    eatDotAt(i % COLS, Math.floor(i / COLS));
+    return;
+  }
 }
 function checkFruit() {
   const want = G.dotsEaten >= 170 ? 2 : G.dotsEaten >= 70 ? 1 : 0;
@@ -563,6 +599,169 @@ function eatDots(n) { // for the tests: eats dots until the count of eaten dots 
     G.dotsEaten++;
   }
   checkFruit();
+}
+
+// ---- The monkeys ----
+const DIFFICULTY = { easy: 0.85, medium: 1, hard: 1.1, pro: 1.25 };
+const DUEL_SPEED = { easy: 0.95, medium: 1.06, hard: 1.12, pro: 1.2 };
+const MODE_TIMES = [7, 20, 7, 20, 5, 20, 5]; // scatter, chase, scatter, chase, scatter, chase, scatter. Then chase lasts to the end.
+const MONKEY_KINDS = [
+  { name: 'Blinky', flame: 'red', home: { x: 14, y: 11.5 }, corner: { x: 25, y: -2 }, leave: 0, side: 13.5 },
+  { name: 'Pinky', flame: 'pink', home: { x: 14, y: 14.5 }, corner: { x: 2, y: -2 }, leave: 0, side: 14.5 },
+  { name: 'Inky', flame: 'cyan', home: { x: 12, y: 14.5 }, corner: { x: 27, y: 33 }, leave: 4, side: 14.5 },
+  { name: 'Clyde', flame: 'orange', home: { x: 16, y: 14.5 }, corner: { x: 0, y: 33 }, leave: 8, side: 14.5 }
+];
+
+function makeMonkeys() {
+  return MONKEY_KINDS.map((k, id) => ({
+    id, name: k.name, flame: k.flame, corner: k.corner, leave: k.leave, side: k.side, home: k.home,
+    x: k.home.x, y: k.home.y, dir: id === 0 ? DIRS.left : DIRS.up,
+    state: id === 0 ? 'out' : 'house', // house, leaving, out, eyes, eyesIn, home
+    fright: false, human: false, path: [], t: 0, decided: null
+  }));
+}
+function resetPositions() {
+  G.cow = { x: COW_START.x, y: COW_START.y, dir: DIRS.left, want: null, blocked: false };
+  G.monkeys = makeMonkeys();
+  if (G.mode === 'duel') { G.monkeys = [G.monkeys[0]]; G.monkeys[0].human = true; }
+  G.modeIndex = 0;
+  G.modeT = 0;
+  G.roundT = 0;
+  G.frightT = 0;
+  G.frightChain = 0;
+  G.fruit = null;
+}
+function wave() { return G.modeIndex % 2 === 0 ? 'scatter' : 'chase'; }
+
+// The tile a monkey aims for
+function monkeyTarget(m) {
+  if (m.state === 'eyes') return { x: 13, y: 11 };
+  if (wave() === 'scatter') return m.corner;
+  const cow = G.cow;
+  const cx = Math.floor(cow.x), cy = Math.floor(cow.y);
+  const d = cow.dir;
+  if (m.id === 0) return { x: cx, y: cy };
+  // The real game aims four tiles ahead, and four tiles to the left when the cow faces up
+  if (m.id === 1) return { x: cx + 4 * d.x - (d.y < 0 ? 4 : 0), y: cy + 4 * d.y };
+  if (m.id === 2) {
+    const px = cx + 2 * d.x - (d.y < 0 ? 2 : 0), py = cy + 2 * d.y;
+    const b = G.monkeys[0];
+    return { x: 2 * px - Math.floor(b.x), y: 2 * py - Math.floor(b.y) };
+  }
+  return Math.hypot(m.x - cow.x, m.y - cow.y) > 8 ? { x: cx, y: cy } : m.corner;
+}
+
+// The direction a monkey takes at a tile centre. It never turns round on its own.
+function monkeyChoose(m, tx, ty) {
+  const back = opposite(m.dir);
+  const opts = [];
+  for (const d of DIR_LIST) {
+    if (d.x === back.x && d.y === back.y) continue;
+    if (canWalk(tx + d.x, ty + d.y)) opts.push(d);
+  }
+  if (!opts.length) return back;
+  if (m.fright) return opts[Math.floor(G.rng() * opts.length)];
+  const t = monkeyTarget(m);
+  let best = opts[0], bestD = Infinity;
+  for (const d of opts) {
+    const dd = (tx + d.x - t.x) * (tx + d.x - t.x) + (ty + d.y - t.y) * (ty + d.y - t.y);
+    if (dd < bestD) { bestD = dd; best = d; }
+  }
+  return best;
+}
+
+function monkeySpeed(m) {
+  if (m.state === 'eyes' || m.state === 'eyesIn') return 16;
+  if (m.state !== 'out') return 5;
+  if (G.mode === 'duel') return cowSpeed() * DUEL_SPEED[G.difficulty] * (m.fright ? 0.6 : 1);
+  let pct = Math.min(105, 75 + 3 * (G.level - 1)) * DIFFICULTY[G.difficulty];
+  if (m.fright) pct *= 0.6;
+  if (Math.floor(m.y) === TUNNEL_ROW && (m.x < 5 || m.x > COLS - 5)) pct *= 0.5;
+  return pct / 10;
+}
+
+// Walks m along its list of points. It returns true when the list is finished.
+function followPath(m, dist) {
+  while (dist > EPS && m.path.length) {
+    const p = m.path[0];
+    const dx = p.x - m.x, dy = p.y - m.y;
+    const gap = Math.abs(dx) + Math.abs(dy);
+    if (gap > EPS) m.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? DIRS.right : DIRS.left) : (dy > 0 ? DIRS.down : DIRS.up);
+    if (gap <= dist) { m.x = p.x; m.y = p.y; dist -= gap; m.path.shift(); }
+    else { m.x += Math.sign(dx) * dist; m.y += Math.sign(dy) * dist; dist = 0; }
+  }
+  return m.path.length === 0;
+}
+function startLeaving(m) {
+  m.state = 'leaving';
+  m.path = [{ x: 14, y: m.y }, { x: 14, y: 11.5 }, { x: m.side, y: 11.5 }];
+}
+function eyesChoose(m, tx, ty) {
+  if (ty === 11 && (tx === 13 || tx === 14)) {
+    m.state = 'eyesIn';
+    m.path = [{ x: 14, y: 11.5 }, { x: 14, y: 14.5 }];
+    return null;
+  }
+  return monkeyChoose(m, tx, ty);
+}
+function updateMonkeys(h) {
+  for (const m of G.monkeys) {
+    if (m.state === 'house') {
+      m.y = m.home.y + Math.sin(G.roundT * 5 + m.id * 1.7) * 0.28;
+      if (G.roundT >= m.leave) startLeaving(m);
+    } else if (m.state === 'leaving') {
+      if (followPath(m, monkeySpeed(m) * h)) {
+        m.state = 'out';
+        m.dir = m.side < 14 ? DIRS.left : DIRS.right;
+        m.decided = null;
+      }
+    } else if (m.state === 'out') {
+      if (m.human) updateMover(m, monkeySpeed(m) * h);
+      else advance(m, monkeySpeed(m) * h, (e, tx, ty) => monkeyChoose(m, tx, ty), true);
+    } else if (m.state === 'eyes') {
+      advance(m, monkeySpeed(m) * h, (e, tx, ty) => eyesChoose(m, tx, ty), true);
+    } else if (m.state === 'eyesIn') {
+      if (followPath(m, monkeySpeed(m) * h)) { m.state = 'home'; m.t = 0.6; }
+    } else if (m.state === 'home') {
+      m.t -= h;
+      if (m.t <= 0) startLeaving(m);
+    }
+  }
+}
+function reverseMonkeys() {
+  for (const m of G.monkeys) {
+    if (m.state !== 'out' || m.human) continue;
+    m.dir = opposite(m.dir);
+    m.decided = null; // the monkey must choose again at the next tile centre
+  }
+  emit('reverse');
+}
+function updateWave(h) {
+  if (G.frightT > 0 || G.modeIndex >= MODE_TIMES.length) return;
+  G.modeT += h;
+  if (G.modeT < MODE_TIMES[G.modeIndex]) return;
+  G.modeIndex++;
+  G.modeT = 0;
+  reverseMonkeys();
+}
+function collisions() {
+  const cow = G.cow;
+  for (const m of G.monkeys) {
+    if (m.state !== 'out') continue;
+    if (Math.hypot(m.x - cow.x, m.y - cow.y) >= 0.6) continue;
+    if (m.fright) {
+      addScore(200 * Math.pow(2, G.frightChain));
+      G.frightChain++;
+      m.fright = false;
+      m.state = 'eyes';
+      m.decided = null;
+      emit('eatMonkey');
+    } else {
+      emit('caught');
+      setPhase('dying');
+      return;
+    }
+  }
 }
 
 //@@NEXT@@

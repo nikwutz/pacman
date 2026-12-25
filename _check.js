@@ -400,6 +400,207 @@ test('the level ends when every dot is eaten', () => {
   eq(h.G.phase, 'clear', 'phase');
 });
 
+// ---- Step 4: the monkeys ----
+function withMonkeys(seed = 7) {
+  const h = fresh().hooks;
+  h.newGame('solo', seed);
+  h.startNow();
+  return h;
+}
+function parkCow(h) { // in the ghost house, where no monkey can reach it
+  const c = h.G.cow;
+  c.x = 13.5; c.y = 14.5; c.dir = h.DIRS.left; c.want = null;
+}
+function put(h, m, x, y, dir) { m.x = x; m.y = y; m.dir = h.DIRS[dir]; m.state = 'out'; m.decided = null; }
+
+test('the monkeys start in their places', () => {
+  const m = withMonkeys().G.monkeys;
+  eq(m.length, 4, 'monkeys');
+  eq(m[0].name, 'Blinky', 'name 0');
+  eq(m[0].state, 'out', 'Blinky state');
+  eq(m[0].x, 14, 'Blinky x');
+  eq(m[0].y, 11.5, 'Blinky y');
+  eq(m[1].name, 'Pinky', 'name 1');
+  eq(m[1].state, 'house', 'Pinky state');
+  eq(m[1].x, 14, 'Pinky x');
+  eq(m[2].name, 'Inky', 'name 2');
+  eq(m[2].state, 'house', 'Inky state');
+  eq(m[2].x, 12, 'Inky x');
+  eq(m[3].name, 'Clyde', 'name 3');
+  eq(m[3].state, 'house', 'Clyde state');
+  eq(m[3].x, 16, 'Clyde x');
+});
+
+test('the monkeys leave the house one after the other', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  run(h, 1.5);
+  eq(h.G.monkeys[1].state, 'out', 'Pinky after 1.5 s');
+  eq(h.G.monkeys[2].state, 'house', 'Inky after 1.5 s');
+  eq(h.G.monkeys[3].state, 'house', 'Clyde after 1.5 s');
+  run(h, 4.5);
+  eq(h.G.monkeys[2].state, 'out', 'Inky after 6 s');
+  eq(h.G.monkeys[3].state, 'house', 'Clyde after 6 s');
+  run(h, 4);
+  eq(h.G.monkeys[3].state, 'out', 'Clyde after 10 s');
+});
+
+test('Blinky aims at the cow', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  h.G.cow.x = 6.5; h.G.cow.y = 23.5;
+  h.G.modeIndex = 1; // chase
+  const t = h.monkeyTarget(h.G.monkeys[0]);
+  eq(t.x, 6, 'x');
+  eq(t.y, 23, 'y');
+});
+
+test('Pinky aims four tiles ahead of the cow', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  h.G.cow.x = 13.5; h.G.cow.y = 23.5;
+  h.G.modeIndex = 1;
+  const pinky = h.G.monkeys[1];
+  h.G.cow.dir = h.DIRS.left;
+  let t = h.monkeyTarget(pinky);
+  eq(t.x, 9, 'left x'); eq(t.y, 23, 'left y');
+  h.G.cow.dir = h.DIRS.right;
+  t = h.monkeyTarget(pinky);
+  eq(t.x, 17, 'right x'); eq(t.y, 23, 'right y');
+  h.G.cow.dir = h.DIRS.up; // the classic slip: four up and four left
+  t = h.monkeyTarget(pinky);
+  eq(t.x, 9, 'up x'); eq(t.y, 19, 'up y');
+});
+
+test('Inky doubles the line from Blinky to two tiles ahead of the cow', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  h.G.cow.x = 13.5; h.G.cow.y = 23.5; h.G.cow.dir = h.DIRS.left;
+  h.G.modeIndex = 1;
+  put(h, h.G.monkeys[0], 13.5, 11.5, 'left');
+  const t = h.monkeyTarget(h.G.monkeys[2]);
+  eq(t.x, 9, 'x');
+  eq(t.y, 35, 'y');
+});
+
+test('Clyde runs to his corner when the cow is close', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  h.G.cow.x = 10.5; h.G.cow.y = 23.5;
+  h.G.modeIndex = 1;
+  const clyde = h.G.monkeys[3];
+  put(h, clyde, 11.5, 23.5, 'left');
+  let t = h.monkeyTarget(clyde);
+  eq(t.x, 0, 'near x'); eq(t.y, 33, 'near y');
+  put(h, clyde, 20.5, 5.5, 'left');
+  t = h.monkeyTarget(clyde);
+  eq(t.x, 10, 'far x'); eq(t.y, 23, 'far y');
+});
+
+test('the monkeys aim at their corners in scatter mode', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  const t = h.monkeyTarget(h.G.monkeys[1]);
+  eq(t.x, 2, 'x'); eq(t.y, -2, 'y');
+});
+
+test('a power pellet frightens the monkeys', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  run(h, 1.5);
+  h.eatPellet();
+  ok(h.G.monkeys[0].fright, 'Blinky is not frightened');
+  ok(h.G.monkeys[1].fright, 'Pinky is not frightened');
+  ok(!h.G.monkeys[2].fright, 'Inky is frightened in the house');
+  near(h.G.frightT, 7, 0.01, 'fright time');
+  run(h, 7.1);
+  ok(!h.G.monkeys[0].fright, 'Blinky is still frightened after 7 seconds');
+  ok(!h.G.monkeys[1].fright, 'Pinky is still frightened after 7 seconds');
+});
+
+test('the cow eats a frightened monkey for 200 points', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  run(h, 1.5);
+  h.eatPellet();
+  const m = h.G.monkeys[0];
+  place(h, 13.5, 23.5, 'left');
+  put(h, m, 13.0, 23.5, 'right');
+  const before = h.G.score;
+  h.step(1 / 60);
+  eq(h.G.score - before, 200, 'score');
+  eq(m.state, 'eyes', 'state');
+  ok(!m.fright, 'the monkey is still frightened');
+});
+
+test('the second monkey in one fright gives 400 points', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  run(h, 1.5);
+  h.eatPellet();
+  place(h, 13.5, 23.5, 'left');
+  put(h, h.G.monkeys[0], 13.0, 23.5, 'right');
+  h.step(1 / 60);
+  put(h, h.G.monkeys[1], 13.0, 23.5, 'right');
+  const before = h.G.score;
+  h.step(1 / 60);
+  eq(h.G.score - before, 400, 'score');
+});
+
+test('an eaten monkey goes back to the house and comes out again', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  run(h, 1.5);
+  h.eatPellet();
+  const m = h.G.monkeys[0];
+  place(h, 13.5, 23.5, 'left');
+  put(h, m, 13.0, 23.5, 'right');
+  h.step(1 / 60);
+  eq(m.state, 'eyes', 'state after the catch');
+  parkCow(h);
+  let sawHome = false;
+  for (let i = 0; i < 60 * 8 && m.state !== 'out'; i++) {
+    h.step(1 / 60);
+    if (m.state === 'home') sawHome = true;
+  }
+  ok(sawHome, 'the monkey never went into the house');
+  eq(m.state, 'out', 'state after 8 s');
+  ok(!m.fright, 'the monkey came out frightened');
+});
+
+test('a monkey catches the cow', () => {
+  const h = withMonkeys();
+  parkCow(h);
+  run(h, 1.5);
+  const m = h.G.monkeys[0];
+  place(h, 13.5, 23.5, 'left'); // the cow walks left by itself, so it is put back first
+  put(h, m, 13.0, 23.5, 'right');
+  m.fright = false;
+  h.step(1 / 60);
+  eq(h.G.phase, 'dying', 'phase');
+});
+
+test('a monkey never turns round on its own and stays in the corridors', () => {
+  const h = withMonkeys(3);
+  parkCow(h);
+  const last = h.G.monkeys.map(m => m.dir);
+  for (let i = 0; i < 60 * 90; i++) {
+    h.G.events.length = 0;
+    h.step(1 / 60);
+    const forced = h.G.events.includes('reverse');
+    h.G.monkeys.forEach((m, k) => {
+      if (!(forced && m.dir.x === -last[k].x && m.dir.y === -last[k].y)) {
+        ok(!(m.dir.x === -last[k].x && m.dir.y === -last[k].y), m.name + ' turned round by itself at frame ' + i);
+      }
+      last[k] = m.dir;
+      if (m.state !== 'out') return;
+      ok(h.canWalk(Math.floor(m.x), Math.floor(m.y)), m.name + ' is in a wall at ' + m.x + ',' + m.y + ' frame ' + i);
+      const off = m.dir.x !== 0 ? Math.abs(m.y - Math.floor(m.y) - 0.5) : Math.abs(m.x - Math.floor(m.x) - 0.5);
+      ok(off < 1e-9, m.name + ' is off the centre line at frame ' + i);
+    });
+  }
+});
+
 // ---- The report ----
 const filter = process.argv[2];
 let failed = 0;
